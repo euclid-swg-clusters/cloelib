@@ -589,7 +589,7 @@ def test_analytical_selectionfunction_window_lambda_observed():
     z_true = np.array([0.3, 0.7])
     lambda_true = np.array([10., 30., 60., 120.])
 
-    f_prj = sf._fprj_lambda_obs(z_true[:, None], lambda_true[None, :])
+    f_prj = sf._projection_fraction_lambda_obs(z_true[:, None], lambda_true[None, :])
     assert np.all(f_prj <= 1.0) and np.any(f_prj == 1.0)
 
     # closed form vs numerical integral of the PDF
@@ -629,7 +629,7 @@ def test_analytical_selectionfunction_window_z_observed():
         mu = sf._mu_lambda_obs(_ztr, _ltr)
         sig = sf._scatter_lambda_obs(_ztr, _ltr)
         tau = sf._tau_lambda_obs(_ztr, _ltr)
-        f_prj = sf._fprj_lambda_obs(_ztr, _ltr)
+        f_prj = sf._projection_fraction_lambda_obs(_ztr, _ltr)
         # exponentially modified Gaussian, from scipy
         p_lob = (1.0 - f_prj) * norm.pdf(_lob, mu, sig) + f_prj * exponnorm.pdf(
             _lob, 1.0 / (sig * tau), loc=mu, scale=sig
@@ -687,7 +687,7 @@ def test_analytical_selectionfunction_window_redshift_lambda_observed():
             mu = sf._mu_lambda_obs(_ztr, _ltr)
             sig = sf._scatter_lambda_obs(_ztr, _ltr)
             tau = sf._tau_lambda_obs(_ztr, _ltr)
-            f_prj = sf._fprj_lambda_obs(_ztr, _ltr)
+            f_prj = sf._projection_fraction_lambda_obs(_ztr, _ltr)
             p_lob = (1.0 - f_prj) * norm.pdf(_lob, mu, sig) + f_prj * exponnorm.pdf(
                 _lob, 1.0 / (sig * tau), loc=mu, scale=sig
             )
