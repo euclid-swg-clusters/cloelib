@@ -9,6 +9,7 @@
 # General imports
 import numpy as np
 from scipy.integrate import simpson
+from scipy.special import eval_legendre
 
 # cloelib imports
 from cloelib.observables.clusters.auxiliary import (
@@ -56,6 +57,8 @@ class ClusterClustering:
         radius_edges,
         return_intermediate_products=True,
         n_mu=32,
+        *,
+        z_obs_bias=None,
     ):
         """
         Compute the shell-averaged halo correlation-function monopole.
@@ -72,8 +75,13 @@ class ClusterClustering:
             If true, also return the intermediate quantities used in the
             computation. Default is true.
         n_mu : int, optional
-            Retained for API compatibility. The line-of-sight projection
-            is evaluated analytically and does not use numerical quadrature.
+            Number of Gauss-Legendre nodes for the biased monopole.
+            Ignored when z_obs_bias is None.
+        z_obs_bias : float, numpy.ndarray, callable or None, optional
+            Mean z_obs - z_true, not divided by (1 + z_true).
+            Scalar, array of shape (ztrue,) or (ztrue, lambda_obs),
+            or callable of ztrue returning one of these shapes.
+            None preserves the original analytical monopole.
 
         Returns
         -------
@@ -102,6 +110,7 @@ class ClusterClustering:
             radius_edges,
             return_intermediate_products,
             n_mu,
+            z_obs_bias=z_obs_bias,
         )
 
     def get_xi2(
@@ -111,6 +120,8 @@ class ClusterClustering:
         radius_edges,
         return_intermediate_products=True,
         n_mu=32,
+        *,
+        z_obs_bias=None,
     ):
         """
         Compute the shell-averaged halo correlation-function quadrupole.
@@ -127,8 +138,13 @@ class ClusterClustering:
             If true, also return the intermediate quantities used in the
             computation. Default is true.
         n_mu : int, optional
-            Retained for API compatibility. The line-of-sight projection
-            is evaluated analytically and does not use numerical quadrature.
+            Number of Gauss-Legendre nodes for the biased quadrupole.
+            Ignored when z_obs_bias is None.
+        z_obs_bias : float, numpy.ndarray, callable or None, optional
+            Mean z_obs - z_true, not divided by (1 + z_true).
+            Scalar, array of shape (ztrue,) or (ztrue, lambda_obs),
+            or callable of ztrue returning one of these shapes.
+            None preserves the original analytical quadrupole.
 
         Returns
         -------
@@ -157,6 +173,7 @@ class ClusterClustering:
             radius_edges,
             return_intermediate_products,
             n_mu,
+            z_obs_bias=z_obs_bias,
         )
 
     def get_xi4(
@@ -166,6 +183,8 @@ class ClusterClustering:
         radius_edges,
         return_intermediate_products=True,
         n_mu=32,
+        *,
+        z_obs_bias=None,
     ):
         """
         Compute the shell-averaged halo correlation-function hexadecapole.
@@ -182,8 +201,13 @@ class ClusterClustering:
             If true, also return the intermediate quantities used in the
             computation. Default is true.
         n_mu : int, optional
-            Retained for API compatibility. The line-of-sight projection
-            is evaluated analytically and does not use numerical quadrature.
+            Number of Gauss-Legendre nodes for the biased hexadecapole.
+            Ignored when z_obs_bias is None.
+        z_obs_bias : float, numpy.ndarray, callable or None, optional
+            Mean z_obs - z_true, not divided by (1 + z_true).
+            Scalar, array of shape (ztrue,) or (ztrue, lambda_obs),
+            or callable of ztrue returning one of these shapes.
+            None preserves the original analytical hexadecapole.
 
         Returns
         -------
@@ -212,6 +236,7 @@ class ClusterClustering:
             radius_edges,
             return_intermediate_products,
             n_mu,
+            z_obs_bias=z_obs_bias,
         )
 
     def _get_xil(
@@ -222,6 +247,8 @@ class ClusterClustering:
         radius_edges,
         return_intermediate_products,
         n_mu,
+        *,
+        z_obs_bias=None,
     ):
         """
         Compute a shell-averaged halo correlation-function multipole.
@@ -240,8 +267,9 @@ class ClusterClustering:
             If true, also return the intermediate quantities used in the
             computation.
         n_mu : int
-            Retained for API compatibility. The line-of-sight projection
-            is evaluated analytically and does not use numerical quadrature.
+            Gauss-Legendre order for the optional biased multipoles.
+        z_obs_bias : float, numpy.ndarray, callable or None, optional
+            Mean photo-z error; supported for ell=0, 2 and 4.
 
         Returns
         -------
@@ -346,78 +374,139 @@ class ClusterClustering:
             (n_z_obs, n_lambda_obs, n_lambda_obs, k.size), dtype=float
         )
 
-        # Avoid allocating the full (ztrue, ztrue, k) kernel.  The result is
-        # still the exact double-redshift Simpson sum; only the evaluation is
-        # split into small blocks along the first true-redshift axis.
-        z_block_size = 2
-
-        for ind_lambda_i in range(n_lambda_obs):
-            weight_b_i = (
-                redshift_weights[:, ind_lambda_i, :]
-                * b_eff[:, ind_lambda_i][np.newaxis, :]
+        if z_obs_bias is not None:
+            bias_z = np.asarray(
+                z_obs_bias(z) if callable(z_obs_bias) else z_obs_bias,
+                dtype=float,
             )
-            weight_f_i = redshift_weights[:, ind_lambda_i, :] * f_gr[np.newaxis, :]
-            q_i = k_sigma[:, :, ind_lambda_i]
 
-            for ind_lambda_j in range(ind_lambda_i, n_lambda_obs):
-                weight_b_j = (
-                    redshift_weights[:, ind_lambda_j, :]
-                    * b_eff[:, ind_lambda_j][np.newaxis, :]
+            if bias_z.shape == (z.size,):
+                bias_z = bias_z[:, np.newaxis]
+
+            bias_z = np.broadcast_to(
+                bias_z, (z.size, n_lambda_obs)
+            )
+
+            if not np.all(np.isfinite(bias_z)):
+                raise ValueError("Photo-z bias must be finite.")
+
+            # Convert redshift bias into the dimensionless
+            # Fourier phase k * c * h * b(z) / H(z).
+            _, k_bias = _photoz_rsd_parameters(
+                background, z, k, bias_z
+            )
+
+            # Gauss-Legendre integration over mu in [0, 1].
+            nodes, weights = np.polynomial.legendre.leggauss(n_mu)
+
+            for mu, weight in zip(
+                0.5 * (nodes + 1.0), 0.5 * weights
+            ):
+                amplitude = (
+                    sqrt_pk[:, :, np.newaxis]
+                    * (b_eff + f_gr[:, np.newaxis] * mu**2)[
+                        :, np.newaxis, :
+                    ]
+                    * np.exp(
+                        -0.5 * (k_sigma * mu)**2
+                        - 1j * k_bias * mu
+                    )
                 )
-                weight_f_j = redshift_weights[:, ind_lambda_j, :] * f_gr[np.newaxis, :]
-                q_j = k_sigma[:, :, ind_lambda_j]
 
-                pair_multipole = np.zeros((n_z_obs, k.size), dtype=float)
+                # Coherent redshift averaging before squaring.
+                averaged = np.einsum(
+                    "olz,zkl->olk",
+                    redshift_weights,
+                    amplitude,
+                    optimize=True,
+                )
 
-                for z_start in range(0, z.size, z_block_size):
-                    z_stop = min(z_start + z_block_size, z.size)
-                    z_slice = slice(z_start, z_stop)
+                # Legendre projection of the auto- and cross-power
+                # spectra of richness bins. For even multipoles,
+                # symmetry reduces the angular integral to [0, 1].
+                multipole_weight = (
+                    weight * (2 * ell + 1) * eval_legendre(ell, mu)
+                )
 
-                    x_pair = np.sqrt(
-                        0.5
-                        * (
-                            q_i[z_slice, np.newaxis, :] ** 2
-                            + q_j[np.newaxis, :, :] ** 2
+                pk_mean_values += multipole_weight * np.einsum(
+                    "oik,ojk->oijk",
+                    averaged,
+                    averaged.conj(),
+                    optimize=True,
+                ).real
+        else:
+            # Avoid allocating the full (ztrue, ztrue, k) kernel.  The result is
+            # still the exact double-redshift Simpson sum; only the evaluation is
+            # split into small blocks along the first true-redshift axis.
+            z_block_size = 2
+
+            for ind_lambda_i in range(n_lambda_obs):
+                weight_b_i = (
+                    redshift_weights[:, ind_lambda_i, :]
+                    * b_eff[:, ind_lambda_i][np.newaxis, :]
+                )
+                weight_f_i = redshift_weights[:, ind_lambda_i, :] * f_gr[np.newaxis, :]
+                q_i = k_sigma[:, :, ind_lambda_i]
+
+                for ind_lambda_j in range(ind_lambda_i, n_lambda_obs):
+                    weight_b_j = (
+                        redshift_weights[:, ind_lambda_j, :]
+                        * b_eff[:, ind_lambda_j][np.newaxis, :]
+                    )
+                    weight_f_j = redshift_weights[:, ind_lambda_j, :] * f_gr[np.newaxis, :]
+                    q_j = k_sigma[:, :, ind_lambda_j]
+
+                    pair_multipole = np.zeros((n_z_obs, k.size), dtype=float)
+
+                    for z_start in range(0, z.size, z_block_size):
+                        z_stop = min(z_start + z_block_size, z.size)
+                        z_slice = slice(z_start, z_stop)
+
+                        x_pair = np.sqrt(
+                            0.5
+                            * (
+                                q_i[z_slice, np.newaxis, :] ** 2
+                                + q_j[np.newaxis, :, :] ** 2
+                            )
                         )
-                    )
-                    A_ell, B_ell, C_ell = coefficient_function(x_pair)
+                        A_ell, B_ell, C_ell = coefficient_function(x_pair)
 
-                    sqrt_pk_pair = (
-                        sqrt_pk[z_slice, np.newaxis, :] * sqrt_pk[np.newaxis, :, :]
-                    )
+                        sqrt_pk_pair = (
+                            sqrt_pk[z_slice, np.newaxis, :] * sqrt_pk[np.newaxis, :, :]
+                        )
 
-                    pair_multipole += np.einsum(
-                        "oi,oj,ijk->ok",
-                        weight_b_i[:, z_slice],
-                        weight_b_j,
-                        sqrt_pk_pair * A_ell,
-                        optimize=True,
-                    )
-                    pair_multipole += np.einsum(
-                        "oi,oj,ijk->ok",
-                        weight_b_i[:, z_slice],
-                        weight_f_j,
-                        sqrt_pk_pair * (0.5 * B_ell),
-                        optimize=True,
-                    )
-                    pair_multipole += np.einsum(
-                        "oi,oj,ijk->ok",
-                        weight_f_i[:, z_slice],
-                        weight_b_j,
-                        sqrt_pk_pair * (0.5 * B_ell),
-                        optimize=True,
-                    )
-                    pair_multipole += np.einsum(
-                        "oi,oj,ijk->ok",
-                        weight_f_i[:, z_slice],
-                        weight_f_j,
-                        sqrt_pk_pair * C_ell,
-                        optimize=True,
-                    )
+                        pair_multipole += np.einsum(
+                            "oi,oj,ijk->ok",
+                            weight_b_i[:, z_slice],
+                            weight_b_j,
+                            sqrt_pk_pair * A_ell,
+                            optimize=True,
+                        )
+                        pair_multipole += np.einsum(
+                            "oi,oj,ijk->ok",
+                            weight_b_i[:, z_slice],
+                            weight_f_j,
+                            sqrt_pk_pair * (0.5 * B_ell),
+                            optimize=True,
+                        )
+                        pair_multipole += np.einsum(
+                            "oi,oj,ijk->ok",
+                            weight_f_i[:, z_slice],
+                            weight_b_j,
+                            sqrt_pk_pair * (0.5 * B_ell),
+                            optimize=True,
+                        )
+                        pair_multipole += np.einsum(
+                            "oi,oj,ijk->ok",
+                            weight_f_i[:, z_slice],
+                            weight_f_j,
+                            sqrt_pk_pair * C_ell,
+                            optimize=True,
+                        )
 
-                pk_mean_values[:, ind_lambda_i, ind_lambda_j, :] = pair_multipole
-                if ind_lambda_i != ind_lambda_j:
-                    pk_mean_values[:, ind_lambda_j, ind_lambda_i, :] = pair_multipole
+                    pk_mean_values[:, ind_lambda_i, ind_lambda_j, :] = pair_multipole
+                    if ind_lambda_i != ind_lambda_j:
+                        pk_mean_values[:, ind_lambda_j, ind_lambda_i, :] = pair_multipole
 
         radial_shell_window, radial_shell_volume = (
             self.clustering.core.radial_shell_multipole_window_and_volume(
