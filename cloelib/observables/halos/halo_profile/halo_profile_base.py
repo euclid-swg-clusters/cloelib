@@ -12,6 +12,15 @@ from cloelib.observables.halos.halo_model_properties import HaloModelProperties
 
 
 class HaloProfileBase:
+    # source redshift distribution, see `set_source_redshift_distribution`
+    mean_nz: np.ndarray
+    sigma_nz: np.ndarray
+    alpha_nz: np.ndarray
+    z_min_tomo_bin: np.ndarray
+    zs_max: float
+    Delta_z: float
+    z_grid_size: int
+
     def __init__(
         self,
         halo_model_properties: HaloModelProperties,
@@ -37,13 +46,7 @@ class HaloProfileBase:
         self.overdensity_type = overdensity_type
         self.overdensity = overdensity
         # source redshift distribution, see `set_source_redshift_distribution`
-        self.mean_nz = None
-        self.sigma_nz = None
-        self.alpha_nz = None
-        self.z_min_tomo_bin = None
-        self.zs_max = None
-        self.Delta_z = None
-        self.z_grid_size = None
+        self._has_source_redshift_distribution = False
 
     def set_source_redshift_distribution(
         self,
@@ -108,8 +111,9 @@ class HaloProfileBase:
             )
         # the source redshifts reach zs_max - 1e-5 (see `sigma_crit_inv_eff`):
         # the interpolated distances must be tabulated up to there
-        if self.halo_model_properties.interpolate_da:
-            z_max_tab = self.halo_model_properties.da_interp.get_knots()[-1]
+        da_interp = self.halo_model_properties.da_interp
+        if self.halo_model_properties.interpolate_da and da_interp is not None:
+            z_max_tab = da_interp.get_knots()[-1]
             if zs_max - 1.0e-5 > z_max_tab:
                 raise ValueError(
                     f"zs_max = {zs_max} is beyond the redshift range of the "
@@ -120,10 +124,11 @@ class HaloProfileBase:
         self.zs_max = zs_max
         self.Delta_z = Delta_z
         self.z_grid_size = z_grid_size
+        self._has_source_redshift_distribution = True
 
     def _check_source_redshift_distribution(self):
         r"""Raise an error if the source redshift distribution is not set."""
-        if self.z_min_tomo_bin is None:
+        if not self._has_source_redshift_distribution:
             raise ValueError(
                 "The source redshift distribution is required for the lensing "
                 "efficiency: set it with `set_source_redshift_distribution`."
