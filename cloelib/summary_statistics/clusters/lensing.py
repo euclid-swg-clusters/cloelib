@@ -12,6 +12,7 @@ import numpy as np
 from cloelib.observables.halos.halo_abundance import CastroHaloAbundance
 
 # cloelib imports
+from cloelib.auxiliary.cluster_covariance import ClusterWeakLensingCovariance
 from cloelib.observables.halos.halo_profile import HaloProfile
 from cloelib.summary_statistics.clusters.statistics_modeling import (
     ClusterStatisticsModeling,
@@ -94,6 +95,7 @@ class ClusterWeakLensing:
         wl_profile_mean_values : numpy.ndarray
             Weak lensing quantity (excess surface density or reduced shear) in redshift,
             richness, and radial bins.
+<<<<<<< HEAD
         intermediate_integration_products (optional) : dict
             Dictionary with intermediate products that can be used by
             ClusterWeakLensingCovariance.get_gt_covariance.
@@ -103,6 +105,8 @@ class ClusterWeakLensing:
                 * window_redshift_lambda_obs (numpy.ndarray) : P(lambda_obs_bin, z_obs_bin|M, ztrue), (z_obs, lambda_obs, ztrue, M).
                 * number_density (numpy.ndarray) : Integral of P(lambda_obs_bin, z_obs_bin|M, ztrue)*dn/dM over mass, (z_obs, lambda_obs, ztrue).
                 * cluster_counts (numpy.ndarray) : Number counts in redshift and richness bins, (z_obs, lambda_obs).
+=======
+>>>>>>> cluster_structure
         """
         ############################################
         # Get cluster statistics modeling quantities
@@ -196,8 +200,11 @@ class ClusterWeakLensing:
             Edges of richness bins for the integration.
         radius_edges : numpy.ndarray
             Edges of radial bins for the profile, computed at the center of the bins.
+<<<<<<< HEAD
         return_intermediate_products : bool
             If true, returns also the intermediate integration products.
+=======
+>>>>>>> cluster_structure
 
         Returns
         -------
@@ -248,8 +255,11 @@ class ClusterWeakLensing:
             The values must be ``opt_sel_bias_params=(R0, A, alpha, beta, gamma)``,
             where each individual parameter must be either float or have shape
             (redshift, richness) bins.
+<<<<<<< HEAD
         return_intermediate_products : bool
             If true, returns also the intermediate integration products.
+=======
+>>>>>>> cluster_structure
 
         Returns
         -------

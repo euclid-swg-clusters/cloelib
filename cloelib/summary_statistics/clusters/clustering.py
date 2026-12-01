@@ -11,6 +11,7 @@ import numpy as np
 from scipy.integrate import simpson
 
 # cloelib imports
+from cloelib.auxiliary.cluster_covariance import get_xi_covariance
 from cloelib.observables.halos.halo_clustering import HaloClustering
 from cloelib.auxiliary.halo_helpers import (
     _photoz_rsd_parameters,
@@ -55,7 +56,7 @@ class ClusterClustering:
         z_obs_edges,
         lambda_obs_edges,
         radius_edges,
-        return_intermediate_products=True,
+        return_covariance=False,
         n_mu=32,
     ):
         """
@@ -69,9 +70,8 @@ class ClusterClustering:
             Edges of the observed-richness bins.
         radius_edges : numpy.ndarray
             Edges of the radial bins.
-        return_intermediate_products : bool, optional
-            If true, also return the intermediate quantities used in the
-            computation. Default is true.
+        return_covariance : bool, optional
+            If true, also return the covariance of the monopole. Default: False.
         n_mu : int, optional
             Retained for API compatibility. The line-of-sight projection
             is evaluated analytically and does not use numerical quadrature.
@@ -81,36 +81,51 @@ class ClusterClustering:
         cluster_multipole : numpy.ndarray
             Shell-averaged monopole in observed-redshift, richness-pair and
             radial bins.
-        intermediate_integration_products : dict, optional
-            Intermediate quantities used in the computation. Returned only
-            when `return_intermediate_products` is true. Contains:
+        cov_cluster_clustering : numpy.ndarray, optional
+            Covariance of the monopole, with shape
+            (z_obs, z_obs, richness_pair, richness_pair, radius, radius).
+            Returned only when `return_covariance` is true. The covariance is
+            implemented only for the monopole.
 
-                * pk0_mean_values (numpy.ndarray): Monopole power spectrum
-                  averaged over redshift and richness bins.
-                * radial_shell_window (numpy.ndarray): Monopole radial
-                  shell window.
-                * radial_shell_volume (numpy.ndarray): Spherical shell
-                  volume.
-                * window_z_obs (numpy.ndarray): Integral of
-                  P(z_obs|lambda_obs, ztrue) in observed-redshift bins.
-                * cluster_counts (numpy.ndarray): Number counts in
-                  observed-redshift and richness bins.
+        Examples
+        --------
+        >>> xi = clustering.get_xi0(z_obs_edges, lambda_obs_edges, radius_edges)
+        >>> xi, cov = clustering.get_xi0(
+        ...     z_obs_edges, lambda_obs_edges, radius_edges, return_covariance=True
+        ... )
         """
-        return self._get_xil(
+        cluster_multipole, intermediate_integration_products = self._get_xil(
             0,
             z_obs_edges,
             lambda_obs_edges,
             radius_edges,
-            return_intermediate_products,
             n_mu,
         )
+        if not return_covariance:
+            return cluster_multipole
+
+        # integral of P(z_obs|lambda_obs, z_true) in z_obs bins
+        # Dimension: (z_obs_bin, lambda_obs_bin, z_true)
+        window_z_obs = self.cluster_statitstics_modeling.window_z_observed(
+            z_obs_edges, lambda_obs_edges
+        )
+
+        cov_cluster_clustering = get_xi_covariance(
+            self.cluster_statitstics_modeling,
+            intermediate_integration_products["pk0_mean_values"],
+            intermediate_integration_products["radial_shell_window"],
+            intermediate_integration_products["radial_shell_volume"],
+            window_z_obs,
+            intermediate_integration_products["cluster_counts"],
+        )
+        return cluster_multipole, cov_cluster_clustering
 
     def get_xi2(
         self,
         z_obs_edges,
         lambda_obs_edges,
         radius_edges,
-        return_intermediate_products=True,
+        return_covariance=False,
         n_mu=32,
     ):
         """
@@ -124,9 +139,10 @@ class ClusterClustering:
             Edges of the observed-richness bins.
         radius_edges : numpy.ndarray
             Edges of the radial bins.
-        return_intermediate_products : bool, optional
-            If true, also return the intermediate quantities used in the
-            computation. Default is true.
+        return_covariance : bool, optional
+            Present for consistency with `get_xi0`. The covariance is
+            implemented only for the monopole, so True raises a
+            NotImplementedError. Default: False.
         n_mu : int, optional
             Retained for API compatibility. The line-of-sight projection
             is evaluated analytically and does not use numerical quadrature.
@@ -136,36 +152,26 @@ class ClusterClustering:
         cluster_multipole : numpy.ndarray
             Shell-averaged quadrupole in observed-redshift, richness-pair and
             radial bins.
-        intermediate_integration_products : dict, optional
-            Intermediate quantities used in the computation. Returned only
-            when `return_intermediate_products` is true. Contains:
-
-                * pk2_mean_values (numpy.ndarray): Quadrupole power spectrum
-                  averaged over redshift and richness bins.
-                * radial_shell_window (numpy.ndarray): Quadrupole radial
-                  shell window.
-                * radial_shell_volume (numpy.ndarray): Spherical shell
-                  volume.
-                * window_z_obs (numpy.ndarray): Integral of
-                  P(z_obs|lambda_obs, ztrue) in observed-redshift bins.
-                * cluster_counts (numpy.ndarray): Number counts in
-                  observed-redshift and richness bins.
         """
-        return self._get_xil(
+        if return_covariance:
+            raise NotImplementedError(
+                "The covariance is implemented only for the monopole (get_xi0)."
+            )
+        cluster_multipole, _ = self._get_xil(
             2,
             z_obs_edges,
             lambda_obs_edges,
             radius_edges,
-            return_intermediate_products,
             n_mu,
         )
+        return cluster_multipole
 
     def get_xi4(
         self,
         z_obs_edges,
         lambda_obs_edges,
         radius_edges,
-        return_intermediate_products=True,
+        return_covariance=False,
         n_mu=32,
     ):
         """
@@ -179,9 +185,10 @@ class ClusterClustering:
             Edges of the observed-richness bins.
         radius_edges : numpy.ndarray
             Edges of the radial bins.
-        return_intermediate_products : bool, optional
-            If true, also return the intermediate quantities used in the
-            computation. Default is true.
+        return_covariance : bool, optional
+            Present for consistency with `get_xi0`. The covariance is
+            implemented only for the monopole, so True raises a
+            NotImplementedError. Default: False.
         n_mu : int, optional
             Retained for API compatibility. The line-of-sight projection
             is evaluated analytically and does not use numerical quadrature.
@@ -191,29 +198,19 @@ class ClusterClustering:
         cluster_multipole : numpy.ndarray
             Shell-averaged hexadecapole in observed-redshift, richness-pair
             and radial bins.
-        intermediate_integration_products : dict, optional
-            Intermediate quantities used in the computation. Returned only
-            when `return_intermediate_products` is true. Contains:
-
-                * pk4_mean_values (numpy.ndarray): Hexadecapole power spectrum
-                  averaged over redshift and richness bins.
-                * radial_shell_window (numpy.ndarray): Hexadecapole radial
-                  shell window.
-                * radial_shell_volume (numpy.ndarray): Spherical shell
-                  volume.
-                * window_z_obs (numpy.ndarray): Integral of
-                  P(z_obs|lambda_obs, ztrue) in observed-redshift bins.
-                * cluster_counts (numpy.ndarray): Number counts in
-                  observed-redshift and richness bins.
         """
-        return self._get_xil(
+        if return_covariance:
+            raise NotImplementedError(
+                "The covariance is implemented only for the monopole (get_xi0)."
+            )
+        cluster_multipole, _ = self._get_xil(
             4,
             z_obs_edges,
             lambda_obs_edges,
             radius_edges,
-            return_intermediate_products,
             n_mu,
         )
+        return cluster_multipole
 
     def _get_xil(
         self,
@@ -221,7 +218,6 @@ class ClusterClustering:
         z_obs_edges,
         lambda_obs_edges,
         radius_edges,
-        return_intermediate_products,
         n_mu,
     ):
         """
@@ -237,9 +233,6 @@ class ClusterClustering:
             Edges of the observed-richness bins.
         radius_edges : numpy.ndarray
             Edges of the radial bins.
-        return_intermediate_products : bool
-            If true, also return the intermediate quantities used in the
-            computation.
         n_mu : int
             Retained for API compatibility. The line-of-sight projection
             is evaluated analytically and does not use numerical quadrature.
@@ -249,9 +242,10 @@ class ClusterClustering:
         cluster_multipole : numpy.ndarray
             Shell-averaged correlation-function multipole in
             observed-redshift, richness-pair and radial bins.
-        intermediate_integration_products : dict, optional
-            Intermediate quantities used in the computation. Returned only
-            when `return_intermediate_products` is true.
+        intermediate_integration_products : dict
+            Intermediate quantities used in the computation, needed for the
+            covariance. Contains pk{ell}_mean_values, radial_shell_window,
+            radial_shell_volume and cluster_counts.
         """
         if ell not in (0, 2, 4):
             raise ValueError(f"Unsupported multipole ell={ell}. Expected 0, 2 or 4.")
@@ -447,20 +441,10 @@ class ClusterClustering:
         triangle_indexes = np.triu_indices(len(lambda_obs_edges) - 1)
         cluster_multipole = xi[:, triangle_indexes[0], triangle_indexes[1], :]
 
-        if not return_intermediate_products:
-            return cluster_multipole
-
-        # integral of P(z_obs|lambda_obs, z_true) in z_obs bins
-        # Dimension: (z_obs_bin, lambda_obs_bin, z_true)
-        window_z_obs = self.cluster_statitstics_modeling.window_z_observed(
-            z_obs_edges, lambda_obs_edges
-        )
-
         intermediate_integration_products = {
             f"pk{ell}_mean_values": pk_mean_values,
             "radial_shell_window": radial_shell_window,
             "radial_shell_volume": radial_shell_volume,
             "cluster_counts": cluster_counts,
-            "window_z_obs": window_z_obs,
         }
         return cluster_multipole, intermediate_integration_products
