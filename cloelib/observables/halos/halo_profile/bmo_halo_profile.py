@@ -9,17 +9,10 @@ class BMOHaloProfile(HaloProfileBase):
     def __init__(
         self,
         halo_model_properties: HaloModelProperties,
-        mean_nz: np.ndarray,
-        sigma_nz: np.ndarray,
-        alpha_nz: np.ndarray,
-        z_min_tomo_bin: np.ndarray,
         overdensity_type: str = "vir",
         overdensity: int = 200,
         two_halo: str = "None",
         trunc_fact: float = 3.0,
-        zs_max: float = 2.0,
-        Delta_z: float = 0.05,
-        z_grid_size: int = 50,
     ):
         """
         BMO profile class.
@@ -31,42 +24,16 @@ class BMOHaloProfile(HaloProfileBase):
         ----------
         halo_model_properties : HaloModelProperties
             HaloModelProperties object.
-        mean_nz : np.ndarray
-            Location parameter of the skew-normal source redshift distribution of
-            each tomographic bin (see `HaloProfileBase`).
-        sigma_nz : np.ndarray
-            Scale parameter of the skew-normal source redshift distribution of each
-            tomographic bin (see `HaloProfileBase`).
-        alpha_nz : np.ndarray
-            Skewness parameter of the skew-normal source redshift distribution of
-            each tomographic bin (see `HaloProfileBase`).
-        z_min_tomo_bin : np.ndarray
-            Lower edge of each tomographic bin (see `HaloProfileBase`).
         two_halo : str, optional
             If "sum", the 1-halo and 2-halo profile are summed.
             If "max", the maximum between them is considered at each point.
             If "None", the 2-halo is not included. Default is "None".
-        zs_max : float, optional
-            Maximum source redshift for lensing calculations.
-        Delta_z : float, optional
-            Minimum redshift separation between the clusters and the lower edge of
-            the tomographic bins of the sources (see `HaloProfileBase`).
-        z_grid_size : int, optional
-            Number of source-redshift grid points used for the quadrature in
-            `sigma_crit_inv_eff`.
         """
         HaloProfileBase.__init__(
             self,
             halo_model_properties,
             overdensity_type=overdensity_type,
             overdensity=overdensity,
-            zs_max=zs_max,
-            mean_nz=mean_nz,
-            sigma_nz=sigma_nz,
-            alpha_nz=alpha_nz,
-            z_min_tomo_bin=z_min_tomo_bin,
-            Delta_z=Delta_z,
-            z_grid_size=z_grid_size,
         )
 
         self.two_halo = two_halo

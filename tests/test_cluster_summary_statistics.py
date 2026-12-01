@@ -205,7 +205,8 @@ def get_observables(
         k=interp_k_arr,
     )
     halo_abundance = CastroHaloAbundance(halo_model_properties=halo_model_prop)
-    halo_profile = NFWHaloProfile(halo_model_prop, **_NZ_KWARGS, two_halo="None")
+    halo_profile = NFWHaloProfile(halo_model_prop, two_halo="None")
+    halo_profile.set_source_redshift_distribution(**_NZ_KWARGS, zs_max=2.0)
     halo_clustering = TwoPoint3DHaloClustering(halo_model_prop, background_fid)
 
     # set a selection function per probe

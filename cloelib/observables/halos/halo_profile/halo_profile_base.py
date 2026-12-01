@@ -15,24 +15,52 @@ class HaloProfileBase:
     def __init__(
         self,
         halo_model_properties: HaloModelProperties,
-        mean_nz: np.ndarray,
-        sigma_nz: np.ndarray,
-        alpha_nz: np.ndarray,
-        z_min_tomo_bin: np.ndarray,
         overdensity_type: str = "vir",
         overdensity: int = 200,
-        zs_max: float = 4.0,
-        Delta_z: float = 0.05,
-        z_grid_size: int = 50,
     ):
         r"""Parent class computing quantities used in mass profile models.
 
         Initialize the class with given perturbations and overdensity definition.
+        The source redshift distribution, needed only for the lensing efficiency
+        (`sigma_crit_inv_eff`), is set with `set_source_redshift_distribution`.
 
         Parameters
         ----------
         halo_model_properties : HaloModelProperties
             An object from the `HaloModelProperties` class.
+        overdensity_type : str, optional
+            Overdensity type, default "vir".
+        overdensity : int, optional
+            Overdensity value, default 200.
+        """
+        self.halo_model_properties = halo_model_properties
+        self.overdensity_type = overdensity_type
+        self.overdensity = overdensity
+        # source redshift distribution, see `set_source_redshift_distribution`
+        self.mean_nz = None
+        self.sigma_nz = None
+        self.alpha_nz = None
+        self.z_min_tomo_bin = None
+        self.zs_max = None
+        self.Delta_z = None
+        self.z_grid_size = None
+
+    def set_source_redshift_distribution(
+        self,
+        mean_nz: np.ndarray,
+        sigma_nz: np.ndarray,
+        alpha_nz: np.ndarray,
+        z_min_tomo_bin: np.ndarray,
+        zs_max: float = 3.0,
+        Delta_z: float = 0.05,
+        z_grid_size: int = 50,
+    ):
+        r"""Set the redshift distribution of the sources.
+
+        Required by the lensing efficiency (`sigma_crit_inv_eff`).
+
+        Parameters
+        ----------
         mean_nz : np.ndarray
             Location parameter of the skew-normal redshift distribution of the
             sources in the tomographic bins >= t,
@@ -49,12 +77,8 @@ class HaloProfileBase:
             Lower edge of each tomographic bin t, in increasing order,
             shape (Number of tomographic source redshift bins,), used to select
             the first tomographic bin of the source sample (see `get_tomo_bin_index`).
-        overdensity_type : str, optional
-            Overdensity type, default "vir".
-        overdensity : int, optional
-            Overdensity value, default 200.
         zs_max : float, optional
-            Maximum source redshift for lensing calculations.
+            Maximum source redshift for lensing calculations, default 3.0.
         Delta_z : float, optional
             Minimum redshift separation between the clusters and the lower edge of
             the tomographic bins of the sources, default 0.05.
@@ -73,29 +97,36 @@ class HaloProfileBase:
         normalized between 0 and zs_max: the sources in front of the cluster are
         part of the sample, with zero lensing signal.
         """
-        self.halo_model_properties = halo_model_properties
-        self.overdensity_type = overdensity_type
-        self.overdensity = overdensity
-        self.zs_max = zs_max
-        self.Delta_z = Delta_z
-        self.z_grid_size = z_grid_size
-        self.mean_nz = np.atleast_1d(mean_nz)
-        self.sigma_nz = np.atleast_1d(sigma_nz)
-        self.alpha_nz = np.atleast_1d(alpha_nz)
-        self.z_min_tomo_bin = np.atleast_1d(z_min_tomo_bin)
-        sizes = [
-            par.size
-            for par in (
-                self.mean_nz,
-                self.sigma_nz,
-                self.alpha_nz,
-                self.z_min_tomo_bin,
-            )
+        nz_pars = [
+            np.atleast_1d(par) for par in (mean_nz, sigma_nz, alpha_nz, z_min_tomo_bin)
         ]
+        sizes = [par.size for par in nz_pars]
         if len(set(sizes)) != 1:
             raise ValueError(
                 "mean_nz, sigma_nz, alpha_nz and z_min_tomo_bin must have the same "
                 f"size (number of tomographic bins), got {sizes}."
+            )
+        # the source redshifts reach zs_max - 1e-5 (see `sigma_crit_inv_eff`):
+        # the interpolated distances must be tabulated up to there
+        if self.halo_model_properties.interpolate_da:
+            z_max_tab = self.halo_model_properties.da_interp.get_knots()[-1]
+            if zs_max - 1.0e-5 > z_max_tab:
+                raise ValueError(
+                    f"zs_max = {zs_max} is beyond the redshift range of the "
+                    f"interpolated angular diameter distance (z <= {z_max_tab}) of "
+                    "the HaloModelProperties: extend its z grid or lower zs_max."
+                )
+        self.mean_nz, self.sigma_nz, self.alpha_nz, self.z_min_tomo_bin = nz_pars
+        self.zs_max = zs_max
+        self.Delta_z = Delta_z
+        self.z_grid_size = z_grid_size
+
+    def _check_source_redshift_distribution(self):
+        r"""Raise an error if the source redshift distribution is not set."""
+        if self.z_min_tomo_bin is None:
+            raise ValueError(
+                "The source redshift distribution is required for the lensing "
+                "efficiency: set it with `set_source_redshift_distribution`."
             )
 
     @property
@@ -166,6 +197,7 @@ class HaloProfileBase:
             Index into mean_nz/sigma_nz/alpha_nz/z_min_tomo_bin, None if no
             tomographic bin satisfies the condition.
         """
+        self._check_source_redshift_distribution()
         mask = self.z_min_tomo_bin > z_obs + self.Delta_z
         if not np.any(mask):
             return None
@@ -186,6 +218,7 @@ class HaloProfileBase:
         n_zs_norM: float
             Inverse of the integral of `n_zs` between 0 and zs_max.
         """
+        self._check_source_redshift_distribution()
         return 1.0 / (
             skewnorm.cdf(
                 self.zs_max,
@@ -219,6 +252,7 @@ class HaloProfileBase:
             Skew-normal redshift distribution of the sources in the tomographic
             bins >= idx_tomo_bin, at the source redshift z (not normalized)
         """
+        self._check_source_redshift_distribution()
         return skewnorm.pdf(
             z,
             self.alpha_nz[idx_tomo_bin],
@@ -254,6 +288,7 @@ class HaloProfileBase:
         m_sigma_crit_m1: np.ndarray
             Effective inverse critical surface mass density (units : pc^2 / Msun / h)
         """
+        self._check_source_redshift_distribution()
         z = np.asarray(z)
         sig_crit_inv_eff = np.zeros(z.shape)
 

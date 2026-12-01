@@ -61,19 +61,16 @@ def test_array_shapes():
     print("# Profiles ")
     _prof_kwargs = dict(
         two_halo="None",
-        zs_max=2.0,
     )
 
-    profile_nfw = NFWHaloProfile(
-        _get_halo_model_properties(), **_NZ_KWARGS, **_prof_kwargs
-    )
+    profile_nfw = NFWHaloProfile(_get_halo_model_properties(), **_prof_kwargs)
 
     R_test = np.linspace(0.01, 1.0, 9)
     z_test = np.linspace(0.01, 0.5, 4)
     M_test = np.linspace(1e14, 5e14, 6)
     c_test = 4.0
     HS = _get_halo_model_properties()
-    profile = NFWHaloProfile(HS, **_NZ_KWARGS)
+    profile = NFWHaloProfile(HS)
 
     _kwargs = {"R": R_test, "z": z_test, "M": M_test}
     out_shape = (z_test.size, M_test.size, R_test.size)
@@ -197,11 +194,9 @@ def test_profiles():
     print("  NFW")
     _prof_kwargs = dict(
         two_halo="None",
-        zs_max=2.0,
     )
-    profile_nfw = NFWHaloProfile(
-        _get_halo_model_properties(), **_NZ_KWARGS, **_prof_kwargs
-    )
+    profile_nfw = NFWHaloProfile(_get_halo_model_properties(), **_prof_kwargs)
+    profile_nfw.set_source_redshift_distribution(**_NZ_KWARGS, zs_max=2.0)
     _reference_vals = {
         # All validation values have to be updated with extarnal values
         "sigma_crit": {
@@ -270,11 +265,9 @@ def test_profiles():
     _prof_kwargs = dict(
         two_halo="None",
         trunc_fact=3.0,
-        zs_max=2.0,
     )
-    profile_bmo = BMOHaloProfile(
-        _get_halo_model_properties(), **_NZ_KWARGS, **_prof_kwargs
-    )
+    profile_bmo = BMOHaloProfile(_get_halo_model_properties(), **_prof_kwargs)
+    profile_bmo.set_source_redshift_distribution(**_NZ_KWARGS, zs_max=2.0)
     _test_profile(profile_bmo, _reference_vals)
 
 
@@ -295,38 +288,57 @@ def test_source_redshift_distribution():
         EmulatorMiscenteredHaloProfile,
     ):
         print(f"  {profile_class.__name__}")
-        # parameters reach the parent class, that uses them
-        profile = profile_class(halo_model_properties, zs_max=2.0, **nz_kwargs)
+        profile = profile_class(halo_model_properties)
+        # without the source redshift distribution: no lensing efficiency
+        for method, args in (
+            (profile.sigma_crit_inv_eff, (z,)),
+            (profile.get_tomo_bin_index, (0.4,)),
+            (profile.n_zs, (z, 0)),
+            (profile.n_zs_norM, (0,)),
+        ):
+            with assert_raises(ValueError):
+                method(*args)
+        # default zs_max (3) beyond the tabulated distances (z < 2)
+        with assert_raises(ValueError):
+            profile.set_source_redshift_distribution(**nz_kwargs)
+        # the parameters are set in the parent class, that uses them
+        profile.set_source_redshift_distribution(**nz_kwargs, zs_max=2.0)
         for name, value in nz_kwargs.items():
             assert_equal(getattr(profile, name), value)
+        assert (profile.zs_max, profile.Delta_z, profile.z_grid_size) == (2.0, 0.05, 50)
         assert profile.get_tomo_bin_index(0.4) == 0
         assert profile.get_tomo_bin_index(0.6) == 1
         # different source samples: different lensing efficiency
-        reference = profile_class(halo_model_properties, zs_max=2.0, **_NZ_KWARGS)
+        reference = profile_class(halo_model_properties)
+        reference.set_source_redshift_distribution(**_NZ_KWARGS, zs_max=2.0)
         assert np.all(profile.sigma_crit_inv_eff(z) != reference.sigma_crit_inv_eff(z))
-        # Delta_z and z_grid_size reach the parent class, that uses them
-        wide = profile_class(
-            halo_model_properties,
-            zs_max=2.0,
-            Delta_z=0.15,
-            z_grid_size=200,
-            **nz_kwargs,
+        # Delta_z and z_grid_size
+        wide = profile_class(halo_model_properties)
+        wide.set_source_redshift_distribution(
+            zs_max=2.0, Delta_z=0.15, z_grid_size=200, **nz_kwargs
         )
-        assert (wide.Delta_z, wide.z_grid_size) == (0.15, 200)
         assert wide.get_tomo_bin_index(0.4) == 1
         # same source samples for z, finer quadrature
         assert_allclose(
             wide.sigma_crit_inv_eff(z), profile.sigma_crit_inv_eff(z), rtol=1e-3
         )
-        # the source redshift distribution is required
-        with assert_raises(TypeError):
-            profile_class(halo_model_properties)
         # inconsistent number of tomographic bins
         with assert_raises(ValueError):
-            profile_class(
-                halo_model_properties,
-                **{**nz_kwargs, "z_min_tomo_bin": np.array([0.5])},
+            profile.set_source_redshift_distribution(
+                **{**nz_kwargs, "z_min_tomo_bin": np.array([0.5])}, zs_max=2.0
             )
+
+    # default zs_max, with distances tabulated up to z = 3
+    profile = NFWHaloProfile(
+        HaloModelProperties(
+            halo_model_properties.perturbations,
+            interpolate_pk=False,
+            z=np.linspace(1.0e-5, 3.0, 100),
+        )
+    )
+    profile.set_source_redshift_distribution(**nz_kwargs)
+    assert profile.zs_max == 3.0
+    assert np.all(profile.sigma_crit_inv_eff(z) > 0.0)
 
 
 def _test_misc_profile(profile, reference_vals):
@@ -515,11 +527,6 @@ def test_misc_profile():
         },
     }
 
-    _prof_kwargs = dict(
-        zs_max=2.0,
-    )
-    profile_misc = EmulatorMiscenteredHaloProfile(
-        _get_halo_model_properties(), **_NZ_KWARGS, **_prof_kwargs
-    )
+    profile_misc = EmulatorMiscenteredHaloProfile(_get_halo_model_properties())
     profile_misc.set_weights()
     _test_misc_profile(profile_misc, _reference_vals)
