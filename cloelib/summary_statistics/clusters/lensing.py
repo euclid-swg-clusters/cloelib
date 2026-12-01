@@ -12,6 +12,7 @@ import numpy as np
 from cloelib.observables.halos.halo_abundance import CastroHaloAbundance
 
 # cloelib imports
+from cloelib.auxiliary.cluster_covariance import get_gt_covariance
 from cloelib.observables.halos.halo_profile import HaloProfile
 from cloelib.summary_statistics.clusters.statistics_modeling import (
     ClusterStatisticsModeling,
@@ -26,6 +27,7 @@ class ClusterWeakLensing:
         cluster_statitstics_modeling: ClusterStatisticsModeling,
         profile: HaloProfile,
         halo_concentration: float,
+        covariance_settings: dict | None = None,
     ):
         """
         Initializes the cluster profile lensing
@@ -39,6 +41,11 @@ class ClusterWeakLensing:
             Halo weak lensing radial profile object
         halo_concentration : float
             Halo concentration
+        covariance_settings : dict, None
+            Keyword arguments of `ClusterWeakLensingCovariance` (e.g. n_eff,
+            sigma_e, nonlinear_perturbations, source_selection), used by
+            `get_gt` with ``return_covariance=True``. If None, its defaults are
+            used.
         """
         halo_abundance = cluster_statitstics_modeling.halo_abundance
         Delta_abundance = halo_abundance.overdensity_type
@@ -64,6 +71,11 @@ class ClusterWeakLensing:
         # internal values
         self.halo_concentration = halo_concentration
 
+        # settings of the reduced shear covariance
+        self.covariance_settings = (
+            {} if covariance_settings is None else dict(covariance_settings)
+        )
+
     def _get_profile(
         self,
         z_obs_edges,
@@ -87,7 +99,8 @@ class ClusterWeakLensing:
             If provided, it must be shape (ztrue, M, radius) and this function
             returns the reduced shear, else it returns the excess surface density.
         return_intermediate_products : bool
-            If true, returns also the intermediate integration products.
+            If true, returns also the intermediate integration products, used
+            by the covariance.
 
         Returns
         -------
@@ -95,10 +108,7 @@ class ClusterWeakLensing:
             Weak lensing quantity (excess surface density or reduced shear) in redshift,
             richness, and radial bins.
         intermediate_integration_products (optional) : dict
-            Dictionary with intermediate products that can be used by
-            ClusterWeakLensingCovariance.get_gt_covariance.
-            Returned only when `return_intermediate_products` is true.
-            Contains :
+            Returned only when `return_intermediate_products` is true. Contains :
 
                 * window_redshift_lambda_obs (numpy.ndarray) : P(lambda_obs_bin, z_obs_bin|M, ztrue), (z_obs, lambda_obs, ztrue, M).
                 * number_density (numpy.ndarray) : Integral of P(lambda_obs_bin, z_obs_bin|M, ztrue)*dn/dM over mass, (z_obs, lambda_obs, ztrue).
@@ -168,7 +178,6 @@ class ClusterWeakLensing:
                 excess_surface_density_in_window_lambda_obs_mass_integrated,
             )
         ) / cluster_counts[:, :, np.newaxis]
-
         if not return_intermediate_products:
             return wl_profile_mean_values
 
@@ -179,13 +188,7 @@ class ClusterWeakLensing:
         }
         return wl_profile_mean_values, intermediate_integration_products
 
-    def get_DeltaSigma(
-        self,
-        z_obs_edges,
-        lambda_obs_edges,
-        radius_edges,
-        return_intermediate_products=False,
-    ):
+    def get_DeltaSigma(self, z_obs_edges, lambda_obs_edges, radius_edges):
         """Compute excess surface density profile.
 
         Parameters
@@ -196,22 +199,11 @@ class ClusterWeakLensing:
             Edges of richness bins for the integration.
         radius_edges : numpy.ndarray
             Edges of radial bins for the profile, computed at the center of the bins.
-        return_intermediate_products : bool
-            If true, returns also the intermediate integration products.
 
         Returns
         -------
         deltasigma_mean_values : numpy.ndarray
             Excess surface density in redshift, richness, and radial bins.
-        intermediate_integration_products (optional) : dict
-            Dictionary with intermediate products that can be used by
-            ClusterWeakLensingCovariance.get_gt_covariance.
-            Returned only when `return_intermediate_products` is true.
-            Contains :
-
-                * window_redshift_lambda_obs (numpy.ndarray) : P(lambda_obs_bin, z_obs_bin|M, ztrue), (z_obs, lambda_obs, ztrue, M).
-                * number_density (numpy.ndarray) : Integral of P(lambda_obs_bin, z_obs_bin|M, ztrue)*dn/dM over mass, (z_obs, lambda_obs, ztrue).
-                * cluster_counts (numpy.ndarray) : Number counts in redshift and richness bins, (z_obs, lambda_obs).
         """
         # output : (z_obs, lambda_obs, radius)
         return self._get_profile(
@@ -219,7 +211,6 @@ class ClusterWeakLensing:
             lambda_obs_edges,
             radius_edges,
             effective_inverse_critical_surface_mass_density=None,
-            return_intermediate_products=return_intermediate_products,
         )
 
     def get_gt(
@@ -228,7 +219,7 @@ class ClusterWeakLensing:
         lambda_obs_edges,
         radius_edges,
         opt_sel_bias_params=None,
-        return_intermediate_products=False,
+        return_covariance=False,
     ):
         """Compute reduced shear profile.
 
@@ -248,22 +239,28 @@ class ClusterWeakLensing:
             The values must be ``opt_sel_bias_params=(R0, A, alpha, beta, gamma)``,
             where each individual parameter must be either float or have shape
             (redshift, richness) bins.
-        return_intermediate_products : bool
-            If true, returns also the intermediate integration products.
+        return_covariance : bool, optional
+            If true, also returns the Gaussian covariance of the reduced shear
+            (shape noise, LSS and intrinsic terms, Wu et al. 2019), computed by
+            `get_gt_covariance` with `covariance_settings`. The radii
+            are physical Mpc/h. Default: False.
 
         Returns
         -------
         gt_mean_values : numpy.ndarray
            Reduced shear in redshift, richness, and radial bins.
-        intermediate_integration_products (optional) : dict
-            Dictionary with intermediate products that can be used by
-            ClusterWeakLensingCovariance.get_gt_covariance.
-            Returned only when `return_intermediate_products` is true.
-            Contains :
+        cov_gt : numpy.ndarray, optional
+            Covariance of the reduced shear, diagonal in redshift bins, with shape
+            (z_obs, z_obs, lambda_obs, lambda_obs, radius, radius). It does not
+            depend on `opt_sel_bias_params`. Returned only when
+            `return_covariance` is true.
 
-                * window_redshift_lambda_obs (numpy.ndarray) : P(lambda_obs_bin, z_obs_bin|M, ztrue), (z_obs, lambda_obs, ztrue, M).
-                * number_density (numpy.ndarray) : Integral of P(lambda_obs_bin, z_obs_bin|M, ztrue)*dn/dM over mass, (z_obs, lambda_obs, ztrue).
-                * cluster_counts (numpy.ndarray) : Number counts in redshift and richness bins, (z_obs, lambda_obs).
+        Examples
+        --------
+        >>> gt = cluster_wl.get_gt(z_obs_edges, lambda_obs_edges, radius_edges)
+        >>> gt, cov = cluster_wl.get_gt(
+        ...     z_obs_edges, lambda_obs_edges, radius_edges, return_covariance=True
+        ... )
         """
         z_obs_edges_size = len(z_obs_edges) - 1
 
@@ -289,12 +286,21 @@ class ClusterWeakLensing:
             lambda_obs_edges,
             radius_edges,
             effective_inverse_critical_surface_mass_density,
-            return_intermediate_products=return_intermediate_products,
+            return_intermediate_products=return_covariance,
         )
-        if not return_intermediate_products:
+        if not return_covariance:
             return profile * opt_sel_corr
+
         gt_mean_values, intermediate_integration_products = profile
-        return gt_mean_values * opt_sel_corr, intermediate_integration_products
+        cov_gt = get_gt_covariance(
+            self,
+            z_obs_edges,
+            lambda_obs_edges,
+            radius_edges,
+            intermediate_integration_products=intermediate_integration_products,
+            covariance_settings=self.covariance_settings,
+        )
+        return gt_mean_values * opt_sel_corr, cov_gt
 
     @staticmethod
     def optical_selection_bias_correction(R, R0, A, alpha, beta, gamma):

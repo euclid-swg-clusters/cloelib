@@ -2,6 +2,13 @@
 import numpy as np
 from numpy.testing import assert_allclose, assert_equal, assert_raises
 
+from cloelib.auxiliary.cluster_covariance import (
+    _cov_window,
+    _Kl_coeff,
+    get_gt_covariance,
+    get_NC_covariance,
+)
+from cloelib.auxiliary.lensing_covariance import ClusterWeakLensingCovariance
 from cloelib.cosmology.camb_cosmology import CAMBBackground, CAMBLinearPerturbations
 from cloelib.observables.halos.halo_abundance import CastroHaloAbundance
 from cloelib.observables.halos.halo_mass_observable import (
@@ -12,10 +19,8 @@ from cloelib.observables.halos.halo_profile import NFWHaloProfile
 from cloelib.observables.halos.selection_function import GaussianSelectionFunction
 from cloelib.summary_statistics.clusters import (
     ClusterCounts,
-    ClusterCovariance,
     ClusterStatisticsModeling,
     ClusterWeakLensing,
-    ClusterWeakLensingCovariance,
 )
 
 # Source redshift distribution: skew-normal parameters and lower edges of the
@@ -103,12 +108,12 @@ def test_count_covariance():
         integ_ztrue_arr=np.linspace(0.01, 1.99, 31),
         area=area,
     )
-    CC = ClusterCovariance(ClusterCounts(clusterstatmod), z_tab_integ=z_tab_integ)
-    # Exercise the unchanged internal survey-window kernel against reference values.
-    CC.rint = np.zeros((nbins_z, len(k_test), CC.ell_max + 1))
+    # Exercise the internal survey-window kernel against reference values.
+    ell_max = 20
+    rint = np.zeros((nbins_z, len(k_test), ell_max + 1))
 
     print("    Covariance coefficients")
-    KL = CC._Kl_coeff()
+    KL = _Kl_coeff(clusterstatmod.area, ell_max)
     # All validation values have to be updated with extarnal values
     assert_allclose(
         KL[:5], [0.282095, 0.310942, 0.1095, -0.074565, -0.091053], rtol=5e-6
@@ -118,7 +123,15 @@ def test_count_covariance():
     iz = 0
     # All validation values have to be updated with extarnal values
     assert_allclose(
-        CC._cov_window(iz, zbins[iz : iz + 2], KL)[0, :5],
+        _cov_window(
+            iz,
+            zbins[iz : iz + 2],
+            KL,
+            rint,
+            clusterstatmod.halo_model_properties.background,
+            clusterstatmod.tabulated_integrands["k"],
+            z_tab_integ,
+        )[0, :5],
         np.array([0.99959593, 0.99956826, 0.9995387, 0.99950711, 0.99947336]),
         rtol=1e-6,
     )
@@ -128,17 +141,23 @@ def test_count_covariance():
     lambda_obs_edges = np.array([20.0, 40.0, 200.0])
     lambda_mid = 0.5 * (lambda_obs_edges[1:] + lambda_obs_edges[:-1])
     selection_function.lambda_tab_integ = [31, 31]
-    counts = ClusterCounts(clusterstatmod)
-    prediction, products = counts.get_NC(z_obs_edges, lambda_obs_edges)
+    counts = ClusterCounts(clusterstatmod, z_tab_integ=z_tab_integ)
+    prediction = counts.get_NC(z_obs_edges, lambda_obs_edges)
+    # P(lambda_obs_bin, z_obs_bin|M, ztrue), the same window used in get_NC
+    window_z_lambda_obs = clusterstatmod.window_redshift_richness_observed(
+        z_obs_edges, lambda_obs_edges
+    )
 
     def _get_cov(scatter_z_obs, prediction=prediction):
-        # the scatter enters only in the spatial part, not in prediction and products
+        # the scatter enters only in the spatial part, not in prediction and window
         selection_function.scatter_z_obs = scatter_z_obs
-        return ClusterCovariance(counts, z_tab_integ=z_tab_integ).compute(
-            intermediates=products,
-            prediction=prediction,
-            z_obs_edges=z_obs_edges,
-            lambda_obs_edges=lambda_obs_edges,
+        return get_NC_covariance(
+            clusterstatmod,
+            z_obs_edges,
+            lambda_obs_edges,
+            prediction,
+            window_z_lambda_obs,
+            z_tab_integ=z_tab_integ,
         )
 
     # scatter decreasing with richness, infinite for lambda_obs = 0
@@ -167,10 +186,14 @@ def test_count_covariance():
     prediction_empty[1] = 0.0
     assert np.all(np.isfinite(_get_cov(_scatter, prediction_empty)))
 
-    # the edges of the richness bins are needed
+    # the edges of the richness bins must match the counts
     with assert_raises(ValueError):
-        ClusterCovariance(counts).compute(
-            intermediates=products, prediction=prediction, z_obs_edges=z_obs_edges
+        get_NC_covariance(
+            clusterstatmod,
+            z_obs_edges,
+            lambda_obs_edges[:-1],
+            prediction,
+            window_z_lambda_obs,
         )
 
 
@@ -261,23 +284,43 @@ def test_gt_covariance():
     assert_equal(cov_auto[:, :, 0, 1], 0.0)
     assert np.abs(cov[:, :, 0, 1]).max() > 0.0
 
-    print("    intermediate products of get_gt")
-    _, products = cluster_wl.get_gt(
-        z_obs_edges,
-        lambda_obs_edges,
-        radius_edges,
-        return_intermediate_products=True,
-    )
+    print("    get_gt_covariance function")
     assert_allclose(
-        cluster_wl_cov.get_gt_covariance(
+        get_gt_covariance(
+            cluster_wl,
             z_obs_edges,
             lambda_obs_edges,
             radius_edges,
-            intermediate_integration_products=products,
+            covariance_settings=dict(n_eff=15.0, sigma_e=0.3),
         ),
         cov,
         rtol=1e-12,
     )
+    print("    get_gt with return_covariance")
+    # the covariance settings are passed to ClusterWeakLensingCovariance
+    cluster_wl_settings = ClusterWeakLensing(
+        cluster_statistics_modeling,
+        profile,
+        halo_concentration=4.0,
+        covariance_settings=dict(n_eff=15.0, sigma_e=0.3),
+    )
+    gt, cov_from_gt = cluster_wl_settings.get_gt(
+        z_obs_edges, lambda_obs_edges, radius_edges, return_covariance=True
+    )
+    assert_allclose(cov_from_gt, cov, rtol=1e-12)
+    assert_allclose(
+        gt,
+        cluster_wl.get_gt(z_obs_edges, lambda_obs_edges, radius_edges),
+        rtol=1e-12,
+    )
+    # different settings: different covariance
+    _, cov_noisy = ClusterWeakLensing(
+        cluster_statistics_modeling,
+        profile,
+        halo_concentration=4.0,
+        covariance_settings=dict(n_eff=15.0, sigma_e=0.4),
+    ).get_gt(z_obs_edges, lambda_obs_edges, radius_edges, return_covariance=True)
+    assert np.all(np.diagonal(cov_noisy[0, 0, 0, 0]) > np.diagonal(cov[0, 0, 0, 0]))
 
     print("    source samples")
     # in the first z_obs bin the clusters at z_true < 0.38 have a different

@@ -10,6 +10,7 @@
 import numpy as np
 
 # cloelib imports
+from cloelib.auxiliary.cluster_covariance import get_NC_covariance
 from cloelib.summary_statistics.clusters.statistics_modeling import (
     ClusterStatisticsModeling,
 )
@@ -23,6 +24,8 @@ class ClusterCounts:
     def __init__(
         self,
         cluster_statitstics_modeling: ClusterStatisticsModeling,
+        z_tab_integ: int = 31,
+        ell_max: int = 20,
     ):
         """
         Initializes the cluster counts
@@ -32,18 +35,33 @@ class ClusterCounts:
         cluster_statitstics_modeling : ClusterStatisticsModeling
             Cluster summary statistics modeling object, it contains functions
             for cluster statistics and tabled values for integration.
+        z_tab_integ : int, optional
+            Number of redshift points for the radial integration of the survey
+            window, used in the covariance. Default: 31.
+        ell_max : int, optional
+            Maximum angular multipole of the survey window, used in the
+            covariance. Default: 20.
         """
+        if not isinstance(z_tab_integ, (int, np.integer)) or z_tab_integ < 2:
+            raise ValueError("z_tab_integ must be an integer >= 2.")
+        if not isinstance(ell_max, (int, np.integer)) or ell_max < 0:
+            raise ValueError("ell_max must be a nonnegative integer.")
+
         # cluster counts summary statistics, contains tables for integrals
         # and functions to compute binned integrals of counts
         self.cluster_statitstics_modeling = cluster_statitstics_modeling
+
+        # survey window settings for the covariance
+        self.z_tab_integ = z_tab_integ
+        self.ell_max = ell_max
 
     def get_NC(
         self,
         z_obs_edges,
         lambda_obs_edges,
-        return_intermediate_products=True,
+        return_covariance=False,
     ):
-        """Computes binned quantities (counts+aux).
+        """Computes the cluster counts and, if requested, their covariance.
 
         Parameters
         ----------
@@ -51,20 +69,25 @@ class ClusterCounts:
             Edges of redshift bins for the integration.
         lambda_obs_edges : numpy.ndarray
             Edges of richness bins for the integration.
-        return_intermediate_products : bool
-            If true, also returns `intermediate_integration_products`, a dictionary
-            with the intermediate products computed.
+        return_covariance : bool, optional
+            If true, also returns the covariance of the cluster counts
+            (shot noise and sample covariance). Default: False.
 
         Returns
         -------
         cluster_counts : numpy.ndarray
             Number counts in redshift and richness bins
-        intermediate_integration_products (optional) : dict
-            Dictionary with intermidate products that can be used for other computations.
-            Returned only when `return_intermediate_products` is true.
-            Contains :
+        cov_cluster_counts : numpy.ndarray, optional
+            Covariance of the number counts, with shape
+            (z_obs, z_obs, lambda_obs, lambda_obs).
+            Returned only when `return_covariance` is true.
 
-                * window_z_lambda_obs (numpy.ndarray) : P(lamda_obs_bin,z_obs_bin|M, ztrue).
+        Examples
+        --------
+        >>> counts = cluster_counts.get_NC(z_obs_edges, lambda_obs_edges)
+        >>> counts, cov = cluster_counts.get_NC(
+        ...     z_obs_edges, lambda_obs_edges, return_covariance=True
+        ... )
         """
 
         ############################################
@@ -84,9 +107,16 @@ class ClusterCounts:
             ),
         )
 
-        if not return_intermediate_products:
+        if not return_covariance:
             return cluster_counts
 
-        return cluster_counts, {
-            "window_z_lambda_obs": window_redshift_lambda_obs,
-        }
+        cov_cluster_counts = get_NC_covariance(
+            self.cluster_statitstics_modeling,
+            z_obs_edges,
+            lambda_obs_edges,
+            cluster_counts,
+            window_redshift_lambda_obs,
+            z_tab_integ=self.z_tab_integ,
+            ell_max=self.ell_max,
+        )
+        return cluster_counts, cov_cluster_counts
