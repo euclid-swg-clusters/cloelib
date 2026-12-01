@@ -622,6 +622,8 @@ class ClusterWeakLensingCovariance:
             Cluster weak lensing object. Its statistics modeling (tables and
             selection function), profile (overdensity, source redshift
             distribution) and halo concentration are used for the covariance.
+            The source redshift distribution must be set in the profile (see
+            `HaloProfileBase.set_source_redshift_distribution`).
         n_eff : float or numpy.ndarray
             Effective source number density (gal/arcmin^2) of the source sample
             starting at the tomographic bin t, i.e. of all the galaxies in the
@@ -676,6 +678,8 @@ class ClusterWeakLensingCovariance:
           `get_gt`) and do not contribute to the covariance.
         """
         self.cluster_weak_lensing = cluster_weak_lensing
+        # the source sample is required
+        self.profile._check_source_redshift_distribution()
         self.n_eff = n_eff
         self.sigma_e = sigma_e
         self.nonlinear_perturbations = nonlinear_perturbations

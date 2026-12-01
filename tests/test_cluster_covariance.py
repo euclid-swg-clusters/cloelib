@@ -219,9 +219,8 @@ def test_gt_covariance():
         integ_ztrue_arr=np.linspace(0.1, 1.1, 101),
         area=10313.0,
     )
-    profile = NFWHaloProfile(
-        halo_model_properties, **_NZ_KWARGS, two_halo="None", zs_max=2.0
-    )
+    profile = NFWHaloProfile(halo_model_properties, two_halo="None")
+    profile.set_source_redshift_distribution(**_NZ_KWARGS, zs_max=2.0)
     cluster_wl = ClusterWeakLensing(
         cluster_statistics_modeling, profile, halo_concentration=4.0
     )
@@ -288,14 +287,13 @@ def test_gt_covariance():
     ).get_gt_covariance(z_obs_edges, lambda_obs_edges, radius_edges)
     assert np.abs(cov_center[0, 0] / cov[0, 0] - 1.0).max() > 1.0e-2
     # same source sample for all the clusters: the options coincide
-    single_sample_profile = NFWHaloProfile(
-        halo_model_properties,
-        two_halo="None",
-        zs_max=2.0,
+    single_sample_profile = NFWHaloProfile(halo_model_properties, two_halo="None")
+    single_sample_profile.set_source_redshift_distribution(
         mean_nz=profile.mean_nz[:2],
         sigma_nz=profile.sigma_nz[:2],
         alpha_nz=profile.alpha_nz[:2],
         z_min_tomo_bin=np.array([0.0, 1.5]),
+        zs_max=2.0,
     )
     single_sample_wl = ClusterWeakLensing(
         cluster_statistics_modeling, single_sample_profile, halo_concentration=4.0
@@ -312,6 +310,15 @@ def test_gt_covariance():
     assert_allclose(cov_single["z_obs_center"], cov_single["z_true"], rtol=1e-10)
     with assert_raises(ValueError):
         ClusterWeakLensingCovariance(cluster_wl, source_selection="z_obs")
+    # source redshift distribution not set in the profile
+    with assert_raises(ValueError):
+        ClusterWeakLensingCovariance(
+            ClusterWeakLensing(
+                cluster_statistics_modeling,
+                NFWHaloProfile(halo_model_properties, two_halo="None"),
+                halo_concentration=4.0,
+            )
+        )
 
     print("    comparison with external values")
     # independent implementation of the code (Wu et al. 2019), sources selected
