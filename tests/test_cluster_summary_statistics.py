@@ -3,6 +3,7 @@ import time
 
 import benchmark_values
 import numpy as np
+import pytest
 from numpy.testing import assert_allclose
 
 from cloelib.cosmology.camb_cosmology import CAMBBackground, CAMBLinearPerturbations
@@ -441,6 +442,20 @@ def test_clustersummmarystatitistics():
         benchmark_values.cov_cluster_clustering,
         rtol=5e-2,
     )
+
+    # the covariance is implemented only for the monopole
+    cluster_clustering_statistics = cl_summ_stats[5]
+    for get_xi in (
+        cluster_clustering_statistics.get_xi2,
+        cluster_clustering_statistics.get_xi4,
+    ):
+        with pytest.raises(NotImplementedError):
+            get_xi(
+                np.arange(0.2, 1.81, 0.4),
+                np.array([20, 30, 500]),
+                np.geomspace(20.0, 130.0, 31),
+                return_covariance=True,
+            )
 
 
 def test_clustersummmarystatitistics_interp():

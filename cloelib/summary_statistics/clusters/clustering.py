@@ -125,6 +125,7 @@ class ClusterClustering:
         z_obs_edges,
         lambda_obs_edges,
         radius_edges,
+        return_covariance=False,
         n_mu=32,
     ):
         """
@@ -138,6 +139,10 @@ class ClusterClustering:
             Edges of the observed-richness bins.
         radius_edges : numpy.ndarray
             Edges of the radial bins.
+        return_covariance : bool, optional
+            Present for consistency with `get_xi0`. The covariance is
+            implemented only for the monopole, so True raises a
+            NotImplementedError. Default: False.
         n_mu : int, optional
             Retained for API compatibility. The line-of-sight projection
             is evaluated analytically and does not use numerical quadrature.
@@ -148,6 +153,10 @@ class ClusterClustering:
             Shell-averaged quadrupole in observed-redshift, richness-pair and
             radial bins.
         """
+        if return_covariance:
+            raise NotImplementedError(
+                "The covariance is implemented only for the monopole (get_xi0)."
+            )
         cluster_multipole, _ = self._get_xil(
             2,
             z_obs_edges,
@@ -162,6 +171,7 @@ class ClusterClustering:
         z_obs_edges,
         lambda_obs_edges,
         radius_edges,
+        return_covariance=False,
         n_mu=32,
     ):
         """
@@ -175,6 +185,10 @@ class ClusterClustering:
             Edges of the observed-richness bins.
         radius_edges : numpy.ndarray
             Edges of the radial bins.
+        return_covariance : bool, optional
+            Present for consistency with `get_xi0`. The covariance is
+            implemented only for the monopole, so True raises a
+            NotImplementedError. Default: False.
         n_mu : int, optional
             Retained for API compatibility. The line-of-sight projection
             is evaluated analytically and does not use numerical quadrature.
@@ -185,6 +199,10 @@ class ClusterClustering:
             Shell-averaged hexadecapole in observed-redshift, richness-pair
             and radial bins.
         """
+        if return_covariance:
+            raise NotImplementedError(
+                "The covariance is implemented only for the monopole (get_xi0)."
+            )
         cluster_multipole, _ = self._get_xil(
             4,
             z_obs_edges,
