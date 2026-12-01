@@ -15,13 +15,15 @@ class HaloProfileBase:
     def __init__(
         self,
         halo_model_properties: HaloModelProperties,
+        mean_nz: np.ndarray,
+        sigma_nz: np.ndarray,
+        alpha_nz: np.ndarray,
+        z_min_tomo_bin: np.ndarray,
         overdensity_type: str = "vir",
         overdensity: int = 200,
         zs_max: float = 4.0,
-        mean_nz: np.ndarray | None = None,
-        sigma_nz: np.ndarray | None = None,
-        alpha_nz: np.ndarray | None = None,
-        z_min_tomo_bin: np.ndarray | None = None,
+        Delta_z: float = 0.05,
+        z_grid_size: int = 50,
     ):
         r"""Parent class computing quantities used in mass profile models.
 
@@ -47,6 +49,18 @@ class HaloProfileBase:
             Lower edge of each tomographic bin t, in increasing order,
             shape (Number of tomographic source redshift bins,), used to select
             the first tomographic bin of the source sample (see `get_tomo_bin_index`).
+        overdensity_type : str, optional
+            Overdensity type, default "vir".
+        overdensity : int, optional
+            Overdensity value, default 200.
+        zs_max : float, optional
+            Maximum source redshift for lensing calculations.
+        Delta_z : float, optional
+            Minimum redshift separation between the clusters and the lower edge of
+            the tomographic bins of the sources, default 0.05.
+        z_grid_size : int, optional
+            Number of source-redshift grid points used for the quadrature in
+            `sigma_crit_inv_eff`, default 50.
 
         Notes
         -----
@@ -63,32 +77,12 @@ class HaloProfileBase:
         self.overdensity_type = overdensity_type
         self.overdensity = overdensity
         self.zs_max = zs_max
-        self.mean_nz = np.atleast_1d(
-            mean_nz
-            if mean_nz is not None
-            else np.array(
-                [0.18739829, 0.33775482, 0.50338379, 0.66827123, 0.86322198, 1.30780699]
-            )
-        )
-        self.sigma_nz = np.atleast_1d(
-            sigma_nz
-            if sigma_nz is not None
-            else np.array(
-                [0.85102341, 0.77623404, 0.74479123, 0.79814509, 0.85482975, 0.77782535]
-            )
-        )
-        self.alpha_nz = np.atleast_1d(
-            alpha_nz
-            if alpha_nz is not None
-            else np.array(
-                [7.4511585, 3.12760121, 3.24293517, 6.36498593, 4.32074969, 1.50975262]
-            )
-        )
-        self.z_min_tomo_bin = np.atleast_1d(
-            z_min_tomo_bin
-            if z_min_tomo_bin is not None
-            else np.array([0.2398, 0.3117, 0.4304, 0.6960, 0.8876, 1.1267])
-        )
+        self.Delta_z = Delta_z
+        self.z_grid_size = z_grid_size
+        self.mean_nz = np.atleast_1d(mean_nz)
+        self.sigma_nz = np.atleast_1d(sigma_nz)
+        self.alpha_nz = np.atleast_1d(alpha_nz)
+        self.z_min_tomo_bin = np.atleast_1d(z_min_tomo_bin)
         sizes = [
             par.size
             for par in (
@@ -154,7 +148,7 @@ class HaloProfileBase:
 
         return 1e-12 * sig_crit / self.background.h  # Msun pc^{-2} h
 
-    def get_tomo_bin_index(self, z_obs, Delta_z=0.05):
+    def get_tomo_bin_index(self, z_obs):
         r"""
         Select the first tomographic bin of the source sample.
 
@@ -165,28 +159,25 @@ class HaloProfileBase:
         ----------
         z_obs : float
             Observed redshift of the cluster.
-        Delta_z : float, optional
-            Minimum redshift separation between the clusters and the lower edge of
-            the tomographic bins of the sources.
 
         Returns
         -------
-        idx: int or None
+        idx_tomo_bin: int or None
             Index into mean_nz/sigma_nz/alpha_nz/z_min_tomo_bin, None if no
             tomographic bin satisfies the condition.
         """
-        mask = self.z_min_tomo_bin > z_obs + Delta_z
+        mask = self.z_min_tomo_bin > z_obs + self.Delta_z
         if not np.any(mask):
             return None
         return int(np.argmax(mask))
 
-    def n_zs_norM(self, idx):
+    def n_zs_norM(self, idx_tomo_bin):
         r"""
         Normalization of the source redshift distribution between 0 and zs_max.
 
         Parameters
         ----------
-        idx: int
+        idx_tomo_bin: int
             Index into mean_nz/sigma_nz/alpha_nz for the tomographic bin,
             as returned by `get_tomo_bin_index`.
 
@@ -198,19 +189,19 @@ class HaloProfileBase:
         return 1.0 / (
             skewnorm.cdf(
                 self.zs_max,
-                self.alpha_nz[idx],
-                self.mean_nz[idx],
-                self.sigma_nz[idx],
+                self.alpha_nz[idx_tomo_bin],
+                self.mean_nz[idx_tomo_bin],
+                self.sigma_nz[idx_tomo_bin],
             )
             - skewnorm.cdf(
                 0.0,
-                self.alpha_nz[idx],
-                self.mean_nz[idx],
-                self.sigma_nz[idx],
+                self.alpha_nz[idx_tomo_bin],
+                self.mean_nz[idx_tomo_bin],
+                self.sigma_nz[idx_tomo_bin],
             )
         )
 
-    def n_zs(self, z, idx):
+    def n_zs(self, z, idx_tomo_bin):
         r"""
         Redshift distribution of the sources.
 
@@ -218,7 +209,7 @@ class HaloProfileBase:
         ----------
         z: float or np.ndarray
             Source redshift.
-        idx: int
+        idx_tomo_bin: int
             Index into mean_nz/sigma_nz/alpha_nz for the tomographic bin,
             as returned by `get_tomo_bin_index`.
 
@@ -226,16 +217,16 @@ class HaloProfileBase:
         -------
         n_zs: float or np.ndarray
             Skew-normal redshift distribution of the sources in the tomographic
-            bins >= idx, at the source redshift z (not normalized)
+            bins >= idx_tomo_bin, at the source redshift z (not normalized)
         """
         return skewnorm.pdf(
             z,
-            self.alpha_nz[idx],
-            self.mean_nz[idx],
-            self.sigma_nz[idx],
+            self.alpha_nz[idx_tomo_bin],
+            self.mean_nz[idx_tomo_bin],
+            self.sigma_nz[idx_tomo_bin],
         )
 
-    def sigma_crit_inv_eff(self, z, Delta_z=0.05, z_grid_size=50):
+    def sigma_crit_inv_eff(self, z):
         r"""
         Effective inverse critical surface mass density.
 
@@ -257,11 +248,6 @@ class HaloProfileBase:
         ----------
         z: np.ndarray
             True cluster redshift.
-        Delta_z : float, optional
-            Minimum redshift separation between the clusters and the lower edge of
-            the tomographic bins of the sources.
-        z_grid_size: int, optional
-            Number of source-redshift grid points used for the quadrature
 
         Returns
         -------
@@ -272,22 +258,24 @@ class HaloProfileBase:
         sig_crit_inv_eff = np.zeros(z.shape)
 
         # first tomographic bin of the sources of each cluster (None: no sources)
-        tomo_bins = [self.get_tomo_bin_index(z_cl, Delta_z) for z_cl in z]
+        idx_tomo_bins = [self.get_tomo_bin_index(z_cl) for z_cl in z]
 
-        for ind_tomo in sorted({t for t in tomo_bins if t is not None}):
+        for idx_tomo_bin in sorted({t for t in idx_tomo_bins if t is not None}):
             # clusters with these sources (no sources behind clusters with z >= zs_max)
-            clusters = np.array([t == ind_tomo for t in tomo_bins]) & (z < self.zs_max)
+            clusters = np.array([t == idx_tomo_bin for t in idx_tomo_bins]) & (
+                z < self.zs_max
+            )
             if not np.any(clusters):
                 continue
-            z_s = np.linspace(z[clusters], self.zs_max, z_grid_size, axis=1)
+            z_s = np.linspace(z[clusters], self.zs_max, self.z_grid_size, axis=1)
             # last point slightly below zs_max, where the distances may not be tabulated
             z_s[:, -1] = self.zs_max - 1.0e-5
             with np.errstate(divide="ignore", invalid="ignore"):
                 # zero lensing for sources at the cluster redshift
-                sig_crit_m1 = self.n_zs(z_s, ind_tomo) / self.sigma_crit(
+                sig_crit_m1 = self.n_zs(z_s, idx_tomo_bin) / self.sigma_crit(
                     z[clusters], z_s
                 )
-            sig_crit_inv_eff[clusters] = self.n_zs_norM(ind_tomo) * simpson(
+            sig_crit_inv_eff[clusters] = self.n_zs_norM(idx_tomo_bin) * simpson(
                 np.nan_to_num(sig_crit_m1, nan=0.0, posinf=0.0), x=z_s
             )  # pc^2 / Msun / h
         return sig_crit_inv_eff

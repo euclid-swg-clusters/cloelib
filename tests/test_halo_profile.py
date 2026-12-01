@@ -9,6 +9,21 @@ from cloelib.observables.halos.halo_profile import BMOHaloProfile, NFWHaloProfil
 from cloelib.observables.halos.halo_model_properties import HaloModelProperties
 from cloelib.observables.halos.halo_profile import EmulatorMiscenteredHaloProfile
 
+# Source redshift distribution: skew-normal parameters and lower edges of the
+# tomographic bins, placeholder values provided by OU-SHE
+_NZ_KWARGS = dict(
+    mean_nz=np.array(
+        [0.18739829, 0.33775482, 0.50338379, 0.66827123, 0.86322198, 1.30780699]
+    ),
+    sigma_nz=np.array(
+        [0.85102341, 0.77623404, 0.74479123, 0.79814509, 0.85482975, 0.77782535]
+    ),
+    alpha_nz=np.array(
+        [7.4511585, 3.12760121, 3.24293517, 6.36498593, 4.32074969, 1.50975262]
+    ),
+    z_min_tomo_bin=np.array([0.2398, 0.3117, 0.4304, 0.6960, 0.8876, 1.1267]),
+)
+
 
 def _get_halo_model_properties():
     # Cosmology parameters
@@ -49,14 +64,16 @@ def test_array_shapes():
         zs_max=2.0,
     )
 
-    profile_nfw = NFWHaloProfile(_get_halo_model_properties(), **_prof_kwargs)
+    profile_nfw = NFWHaloProfile(
+        _get_halo_model_properties(), **_NZ_KWARGS, **_prof_kwargs
+    )
 
     R_test = np.linspace(0.01, 1.0, 9)
     z_test = np.linspace(0.01, 0.5, 4)
     M_test = np.linspace(1e14, 5e14, 6)
     c_test = 4.0
     HS = _get_halo_model_properties()
-    profile = NFWHaloProfile(HS)
+    profile = NFWHaloProfile(HS, **_NZ_KWARGS)
 
     _kwargs = {"R": R_test, "z": z_test, "M": M_test}
     out_shape = (z_test.size, M_test.size, R_test.size)
@@ -182,7 +199,9 @@ def test_profiles():
         two_halo="None",
         zs_max=2.0,
     )
-    profile_nfw = NFWHaloProfile(_get_halo_model_properties(), **_prof_kwargs)
+    profile_nfw = NFWHaloProfile(
+        _get_halo_model_properties(), **_NZ_KWARGS, **_prof_kwargs
+    )
     _reference_vals = {
         # All validation values have to be updated with extarnal values
         "sigma_crit": {
@@ -253,7 +272,9 @@ def test_profiles():
         trunc_fact=3.0,
         zs_max=2.0,
     )
-    profile_bmo = BMOHaloProfile(_get_halo_model_properties(), **_prof_kwargs)
+    profile_bmo = BMOHaloProfile(
+        _get_halo_model_properties(), **_NZ_KWARGS, **_prof_kwargs
+    )
     _test_profile(profile_bmo, _reference_vals)
 
 
@@ -280,18 +301,32 @@ def test_source_redshift_distribution():
             assert_equal(getattr(profile, name), value)
         assert profile.get_tomo_bin_index(0.4) == 0
         assert profile.get_tomo_bin_index(0.6) == 1
-        # same default parameters given explicitly: same result
-        default = profile_class(halo_model_properties, zs_max=2.0)
-        explicit = profile_class(
+        # different source samples: different lensing efficiency
+        reference = profile_class(halo_model_properties, zs_max=2.0, **_NZ_KWARGS)
+        assert np.all(profile.sigma_crit_inv_eff(z) != reference.sigma_crit_inv_eff(z))
+        # Delta_z and z_grid_size reach the parent class, that uses them
+        wide = profile_class(
             halo_model_properties,
             zs_max=2.0,
-            **{name: getattr(default, name) for name in nz_kwargs},
+            Delta_z=0.15,
+            z_grid_size=200,
+            **nz_kwargs,
         )
-        assert_equal(explicit.sigma_crit_inv_eff(z), default.sigma_crit_inv_eff(z))
-        assert np.all(profile.sigma_crit_inv_eff(z) != default.sigma_crit_inv_eff(z))
+        assert (wide.Delta_z, wide.z_grid_size) == (0.15, 200)
+        assert wide.get_tomo_bin_index(0.4) == 1
+        # same source samples for z, finer quadrature
+        assert_allclose(
+            wide.sigma_crit_inv_eff(z), profile.sigma_crit_inv_eff(z), rtol=1e-3
+        )
+        # the source redshift distribution is required
+        with assert_raises(TypeError):
+            profile_class(halo_model_properties)
         # inconsistent number of tomographic bins
         with assert_raises(ValueError):
-            profile_class(halo_model_properties, mean_nz=np.array([0.3, 0.6]))
+            profile_class(
+                halo_model_properties,
+                **{**nz_kwargs, "z_min_tomo_bin": np.array([0.5])},
+            )
 
 
 def _test_misc_profile(profile, reference_vals):
@@ -484,7 +519,7 @@ def test_misc_profile():
         zs_max=2.0,
     )
     profile_misc = EmulatorMiscenteredHaloProfile(
-        _get_halo_model_properties(), **_prof_kwargs
+        _get_halo_model_properties(), **_NZ_KWARGS, **_prof_kwargs
     )
     profile_misc.set_weights()
     _test_misc_profile(profile_misc, _reference_vals)
