@@ -20,7 +20,6 @@ from cloelib.observables.halos.selection_function import (
 from cloelib.summary_statistics.clusters import (
     ClusterClustering,
     ClusterCounts,
-    ClusterCovariance,
     ClusterStatisticsModeling,
     ClusterWeakLensing,
 )
@@ -312,21 +311,12 @@ def get_values(
     t0 = time.time()
     # Compute values
 
-    cluster_counts, counts_intermediate_integration_products = (
-        cluster_counts_statistics.get_NC(
-            z_obs_edges=z_obs_nc_edges,
-            lambda_obs_edges=lambda_obs_nc_edges,
-        )
-    )
-    print(f"nc        :  {time.time() - t0:.4f} seconds")
-    t0 = time.time()
-    cov_cluster_counts = ClusterCovariance(cluster_counts_statistics).compute(
+    cluster_counts, cov_cluster_counts = cluster_counts_statistics.get_NC(
         z_obs_edges=z_obs_nc_edges,
         lambda_obs_edges=lambda_obs_nc_edges,
-        prediction=cluster_counts,
-        intermediates=counts_intermediate_integration_products,
+        return_covariance=True,
     )
-    print(f"nc_cov    :  {time.time() - t0:.4f} seconds")
+    print(f"nc + cov  :  {time.time() - t0:.4f} seconds")
     t0 = time.time()
     gt_mean_values = cluster_wl_statistics.get_gt(
         z_obs_edges=z_obs_profile_edges,
@@ -335,19 +325,13 @@ def get_values(
     )
     print(f"dsig      :  {time.time() - t0:.4f} seconds")
     t0 = time.time()
-    cluster_clustering, clustering_intermediate_integration_products = (
-        cluster_clustering_statistics.get_xi0(
-            lambda_obs_edges=lambda_obs_clustering_edges,
-            radius_edges=radius_clustering_edges,
-            z_obs_edges=zed_obs_clustering_edges,
-        )
+    cluster_clustering, cov_cluster_clustering = cluster_clustering_statistics.get_xi0(
+        lambda_obs_edges=lambda_obs_clustering_edges,
+        radius_edges=radius_clustering_edges,
+        z_obs_edges=zed_obs_clustering_edges,
+        return_covariance=True,
     )
-    print(f"xi        :  {time.time() - t0:.4f} seconds")
-    t0 = time.time()
-    cov_cluster_clustering = ClusterCovariance(cluster_clustering_statistics).compute(
-        intermediates=clustering_intermediate_integration_products,
-    )
-    print(f"xi_cov    :  {time.time() - t0:.4f} seconds")
+    print(f"xi + cov  :  {time.time() - t0:.4f} seconds")
     return (
         cluster_counts,
         gt_mean_values,
