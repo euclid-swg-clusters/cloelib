@@ -30,23 +30,29 @@ class EmulatorMiscenteredHaloProfile(HaloProfileBase):
     ----------
     halo_model_properties : HaloModelProperties
         HaloModelProperties object carrying the cosmology.
+    mean_nz : np.ndarray
+        Location parameter of the skew-normal source redshift distribution of
+        each tomographic bin (see `HaloProfileBase`).
+    sigma_nz : np.ndarray
+        Scale parameter of the skew-normal source redshift distribution of each
+        tomographic bin (see `HaloProfileBase`).
+    alpha_nz : np.ndarray
+        Skewness parameter of the skew-normal source redshift distribution of
+        each tomographic bin (see `HaloProfileBase`).
+    z_min_tomo_bin : np.ndarray
+        Lower edge of each tomographic bin (see `HaloProfileBase`).
     overdensity_type : str, optional
         Overdensity type passed to :class:`HaloProfileCore`.  Default ``"vir"``.
     overdensity : int, optional
         Overdensity value passed to :class:`HaloProfileCore`.  Default ``200``.
     zs_max : float, optional
         Maximum source redshift for lensing calculations.
-    mean_nz : np.ndarray, optional
-        Location parameter of the skew-normal source redshift distribution of
-        each tomographic bin (see `HaloProfileBase`).
-    sigma_nz : np.ndarray, optional
-        Scale parameter of the skew-normal source redshift distribution of each
-        tomographic bin (see `HaloProfileBase`).
-    alpha_nz : np.ndarray, optional
-        Skewness parameter of the skew-normal source redshift distribution of
-        each tomographic bin (see `HaloProfileBase`).
-    z_min_tomo_bin : np.ndarray, optional
-        Lower edge of each tomographic bin (see `HaloProfileBase`).
+    Delta_z : float, optional
+        Minimum redshift separation between the clusters and the lower edge of
+        the tomographic bins of the sources (see `HaloProfileBase`).
+    z_grid_size : int, optional
+        Number of source-redshift grid points used for the quadrature in
+        `sigma_crit_inv_eff`.
 
     Notes
     -----
@@ -68,13 +74,15 @@ class EmulatorMiscenteredHaloProfile(HaloProfileBase):
     def __init__(
         self,
         halo_model_properties: HaloModelProperties,
+        mean_nz: np.ndarray,
+        sigma_nz: np.ndarray,
+        alpha_nz: np.ndarray,
+        z_min_tomo_bin: np.ndarray,
         overdensity_type: str = "vir",
         overdensity: int = 200,
         zs_max: float = 2.0,
-        mean_nz: np.ndarray | None = None,
-        sigma_nz: np.ndarray | None = None,
-        alpha_nz: np.ndarray | None = None,
-        z_min_tomo_bin: np.ndarray | None = None,
+        Delta_z: float = 0.05,
+        z_grid_size: int = 50,
     ):
         HaloProfileBase.__init__(
             self,
@@ -86,6 +94,8 @@ class EmulatorMiscenteredHaloProfile(HaloProfileBase):
             sigma_nz=sigma_nz,
             alpha_nz=alpha_nz,
             z_min_tomo_bin=z_min_tomo_bin,
+            Delta_z=Delta_z,
+            z_grid_size=z_grid_size,
         )
 
         self._trunc_fact = None
