@@ -4,11 +4,11 @@ from numpy.testing import assert_allclose, assert_equal, assert_raises
 
 from cloelib.auxiliary.cluster_covariance import (
     _cov_window,
+    ClusterWeakLensingCovariance,
     _Kl_coeff,
     get_gt_covariance,
     get_NC_covariance,
 )
-from cloelib.auxiliary.lensing_covariance import ClusterWeakLensingCovariance
 from cloelib.cosmology.camb_cosmology import CAMBBackground, CAMBLinearPerturbations
 from cloelib.observables.halos.halo_abundance import CastroHaloAbundance
 from cloelib.observables.halos.halo_mass_observable import (
