@@ -18,6 +18,21 @@ from cloelib.summary_statistics.clusters import (
     ClusterWeakLensingCovariance,
 )
 
+# Source redshift distribution: skew-normal parameters and lower edges of the
+# tomographic bins, placeholder values provided by OU-SHE
+_NZ_KWARGS = dict(
+    mean_nz=np.array(
+        [0.18739829, 0.33775482, 0.50338379, 0.66827123, 0.86322198, 1.30780699]
+    ),
+    sigma_nz=np.array(
+        [0.85102341, 0.77623404, 0.74479123, 0.79814509, 0.85482975, 0.77782535]
+    ),
+    alpha_nz=np.array(
+        [7.4511585, 3.12760121, 3.24293517, 6.36498593, 4.32074969, 1.50975262]
+    ),
+    z_min_tomo_bin=np.array([0.2398, 0.3117, 0.4304, 0.6960, 0.8876, 1.1267]),
+)
+
 
 def test_count_covariance():
     # Cosmology parameters
@@ -204,7 +219,9 @@ def test_gt_covariance():
         integ_ztrue_arr=np.linspace(0.1, 1.1, 101),
         area=10313.0,
     )
-    profile = NFWHaloProfile(halo_model_properties, two_halo="None", zs_max=2.0)
+    profile = NFWHaloProfile(
+        halo_model_properties, **_NZ_KWARGS, two_halo="None", zs_max=2.0
+    )
     cluster_wl = ClusterWeakLensing(
         cluster_statistics_modeling, profile, halo_concentration=4.0
     )

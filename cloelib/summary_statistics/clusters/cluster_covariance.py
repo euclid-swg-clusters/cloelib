@@ -592,7 +592,6 @@ class ClusterWeakLensingCovariance:
         n_eff=15.0,
         sigma_e: float = 0.3,
         nonlinear_perturbations: Perturbations = None,
-        source_delta_z: float = 0.05,
         source_selection: str = "z_true",
         ell: np.ndarray = np.geomspace(1.0, 2.0e5, 1500),
         z_los: np.ndarray = None,
@@ -637,14 +636,9 @@ class ClusterWeakLensingCovariance:
             Perturbations object providing the non-linear matter power spectrum,
             used for C_ell^kappakappa. If None, the linear matter power spectrum
             of the matter statistics perturbations is used.
-        source_delta_z : float
-            Redshift buffer of the source selection: the source sample of a
-            cluster at redshift z starts at the first tomographic bin with lower
-            edge larger than z + source_delta_z (see
-            `HaloProfileBase.get_tomo_bin_index`).
         source_selection : str
             Redshift at which the source sample of the clusters in an observed
-            redshift bin is selected:
+            redshift bin is selected (see `HaloProfileBase.get_tomo_bin_index`):
 
                 * "z_true" : at the true redshift of each cluster, as in `get_gt`.
                   Clusters at different true redshifts of the same observed
@@ -685,7 +679,6 @@ class ClusterWeakLensingCovariance:
         self.n_eff = n_eff
         self.sigma_e = sigma_e
         self.nonlinear_perturbations = nonlinear_perturbations
-        self.source_delta_z = source_delta_z
         if source_selection not in ("z_true", "z_obs_center"):
             raise ValueError(
                 "source_selection must be 'z_true' or 'z_obs_center', "
@@ -799,9 +792,11 @@ class ClusterWeakLensingCovariance:
         F_kappa = np.array(
             [
                 self.mean_matter_density
-                * self.profile.n_zs_norM(idx)
-                * simpson(self.profile.n_zs(z_s, idx) * inv_sig_crit, x=z_s, axis=1)
-                for idx in range(n_tomo)
+                * self.profile.n_zs_norM(idx_tomo_bin)
+                * simpson(
+                    self.profile.n_zs(z_s, idx_tomo_bin) * inv_sig_crit, x=z_s, axis=1
+                )
+                for idx_tomo_bin in range(n_tomo)
             ]
         )
         # gal/arcmin^2 -> gal/sr
@@ -831,11 +826,8 @@ class ClusterWeakLensingCovariance:
         else:
             z_bin = 0.5 * (z_obs_edges[:-1] + z_obs_edges[1:])
             z_sel = np.repeat(z_bin[:, np.newaxis], z_true.size, axis=1)
-        tomo_bins = [
-            self.profile.get_tomo_bin_index(z, self.source_delta_z)
-            for z in z_sel.flatten()
-        ]
-        return np.array([-1 if t is None else t for t in tomo_bins]).reshape(
+        idx_tomo_bins = [self.profile.get_tomo_bin_index(z) for z in z_sel.flatten()]
+        return np.array([-1 if t is None else t for t in idx_tomo_bins]).reshape(
             z_sel.shape
         )
 
