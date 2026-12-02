@@ -28,6 +28,7 @@ class ClusterWeakLensing:
         profile: HaloProfile,
         halo_concentration: float,
         covariance_settings: dict | None = None,
+        miscentered_profile: HaloProfile | None = None,
     ):
         """
         Initializes the cluster profile lensing
@@ -46,6 +47,12 @@ class ClusterWeakLensing:
             sigma_e, nonlinear_perturbations, source_selection), used by
             `get_gt` with ``return_covariance=True``. If None, its defaults are
             used.
+        miscentered_profile : Profile, None
+            Profile of the miscentered clusters (e.g.
+            ``EmulatorMiscenteredHaloProfile``), whose surface mass density
+            methods take the miscentering scale ``sigma_off`` after the
+            concentration. Required to use ``miscentering_params`` in
+            `get_DeltaSigma` and `get_gt`.
         """
         halo_abundance = cluster_statitstics_modeling.halo_abundance
         Delta_abundance = halo_abundance.overdensity_type
@@ -60,6 +67,15 @@ class ClusterWeakLensing:
                 f"The overdensity definition of the mass profile ({Delta_profile}) differs "
                 f"from the one adopted for halo abundance modeling ({Delta_abundance}).)"
             )
+        if (
+            miscentered_profile is not None
+            and miscentered_profile.overdensity_type != Delta_profile
+        ):
+            raise ValueError(
+                "The overdensity definition of the miscentered profile "
+                f"({miscentered_profile.overdensity_type}) differs from the one of the "
+                f"centered profile ({Delta_profile})."
+            )
 
         # cluster counts summary statistics, contains tables for integrals
         # and functions to compute binned integrals of counts
@@ -67,6 +83,7 @@ class ClusterWeakLensing:
 
         # observable objects
         self.profile = profile
+        self.miscentered_profile = miscentered_profile
 
         # internal values
         self.halo_concentration = halo_concentration
@@ -84,6 +101,7 @@ class ClusterWeakLensing:
         effective_inverse_critical_surface_mass_density=None,
         return_covariance=False,
         optical_selection_correction=None,
+        miscentering_params=None,
     ):
         """Compute weak lensing profile, it can be excess surface density or reduced shear.
 
@@ -108,6 +126,15 @@ class ClusterWeakLensing:
             broadcastable to (z_obs, lambda_obs, radius), used only in the
             covariance (see `get_gt_covariance`). It is not applied to the
             returned profile.
+        miscentering_params : tuple, None
+            If None, all the clusters are centered. Otherwise ``(f_cen, sigma_off)``:
+            a fraction ``f_cen`` of the clusters is centered and the rest is
+            miscentered with a Rayleigh distribution of the offsets of scale
+            ``sigma_off`` (physical Mpc/h), modeled with ``miscentered_profile``.
+            Or a mixture of populations ``((f_1, sigma_off_1), (f_2, sigma_off_2), ...)``
+            with fractions summing to 1, where ``sigma_off_i = None`` is a
+            centered population. Each population includes the 2-halo term if its
+            profile does.
 
         Returns
         -------
@@ -154,16 +181,41 @@ class ClusterWeakLensing:
 
         # mass/richness part
 
-        # excess surface mass density at the center of the radial bins : (ztrue, M, radius)
+        # (fraction, profile, extra arguments of the profile) of each population
+        if miscentering_params is None:
+            populations = [(1.0, self.profile, ())]
+        else:
+            if self.miscentered_profile is None:
+                raise ValueError(
+                    "miscentering_params requires a miscentered_profile in "
+                    "ClusterWeakLensing."
+                )
+            populations = [
+                (fraction, self.profile, ())
+                if sigma_off is None
+                else (fraction, self.miscentered_profile, (sigma_off,))
+                for fraction, sigma_off in self._miscentering_mixture(
+                    miscentering_params
+                )
+                if fraction > 0.0
+            ]
+
+        # excess surface mass density at the center of the radial bins, weighted
+        # sum of the populations : (ztrue, M, radius)
         # the halo bias is used only if the profile includes the 2-halo term
-        excess_surface_mass_density = self.profile.excess_surface_mass_density(
-            0.5 * (radius_edges[:-1] + radius_edges[1:]),
-            self.cluster_statitstics_modeling.tabulated_integrands["ztrue"],
-            self.cluster_statitstics_modeling.tabulated_integrands["M"],
-            self.halo_concentration,
-            halo_bias=self.cluster_statitstics_modeling.tabulated_integrands[
-                "bias(ztrue,M)"
-            ],
+        excess_surface_mass_density = sum(
+            fraction
+            * profile.excess_surface_mass_density(
+                0.5 * (radius_edges[:-1] + radius_edges[1:]),
+                self.cluster_statitstics_modeling.tabulated_integrands["ztrue"],
+                self.cluster_statitstics_modeling.tabulated_integrands["M"],
+                self.halo_concentration,
+                *extra,
+                halo_bias=self.cluster_statitstics_modeling.tabulated_integrands[
+                    "bias(ztrue,M)"
+                ],
+            )
+            for fraction, profile, extra in populations
         )
         # excess surface mass density in a richness bin, integrated on mass w HMF
         # Dimension: (z_obs_bin, lambda_obs_bin, ztrue, radius)
@@ -206,7 +258,40 @@ class ClusterWeakLensing:
         )
         return wl_profile_mean_values, cov_gt
 
-    def get_DeltaSigma(self, z_obs_edges, lambda_obs_edges, radius_edges):
+    @staticmethod
+    def _miscentering_mixture(miscentering_params):
+        r"""
+        Fractions and miscentering scales of the cluster populations.
+
+        Parameters
+        ----------
+        miscentering_params : tuple
+            ``(f_cen, sigma_off)``, or ``((f_1, sigma_off_1), (f_2, sigma_off_2), ...)``,
+            see `_get_profile`.
+
+        Returns
+        -------
+        mixture : list
+            ``[(f_1, sigma_off_1), ...]``, with ``sigma_off_i = None`` for a
+            centered population.
+        """
+        if np.ndim(miscentering_params[0]) == 0:
+            f_cen, sigma_off = miscentering_params
+            if not 0.0 <= f_cen <= 1.0:
+                raise ValueError(f"f_cen (={f_cen}) must be between 0 and 1.")
+            return [(f_cen, None), (1.0 - f_cen, sigma_off)]
+        mixture = [(fraction, sigma_off) for fraction, sigma_off in miscentering_params]
+        fractions = np.array([fraction for fraction, _ in mixture])
+        if np.any(fractions < 0.0) or not np.isclose(fractions.sum(), 1.0, atol=1.0e-6):
+            raise ValueError(
+                f"The fractions of the miscentering populations ({fractions}) must be "
+                "non-negative and sum to 1."
+            )
+        return mixture
+
+    def get_DeltaSigma(
+        self, z_obs_edges, lambda_obs_edges, radius_edges, miscentering_params=None
+    ):
         """Compute excess surface density profile.
 
         Parameters
@@ -217,6 +302,11 @@ class ClusterWeakLensing:
             Edges of richness bins for the integration.
         radius_edges : numpy.ndarray
             Edges of radial bins for the profile, computed at the center of the bins.
+        miscentering_params : tuple, None
+            Fraction of centered clusters and scale of the miscentering
+            ``(f_cen, sigma_off)``, or mixture of populations
+            ``((f_1, sigma_off_1), ...)`` (see `_get_profile`). Requires a
+            ``miscentered_profile``. If None, all the clusters are centered.
 
         Returns
         -------
@@ -229,6 +319,7 @@ class ClusterWeakLensing:
             lambda_obs_edges,
             radius_edges,
             effective_inverse_critical_surface_mass_density=None,
+            miscentering_params=miscentering_params,
         )
 
     def get_gt(
@@ -238,6 +329,7 @@ class ClusterWeakLensing:
         radius_edges,
         opt_sel_bias_params=None,
         return_covariance=False,
+        miscentering_params=None,
     ):
         """Compute reduced shear profile.
 
@@ -262,6 +354,11 @@ class ClusterWeakLensing:
             (shape noise, LSS and intrinsic terms, Wu et al. 2019), computed by
             `get_gt_covariance` with `covariance_settings`. The radii
             are physical Mpc/h. Default: False.
+        miscentering_params : tuple, None
+            Fraction of centered clusters and scale of the miscentering
+            ``(f_cen, sigma_off)``, or mixture of populations
+            ``((f_1, sigma_off_1), ...)`` (see `_get_profile`). Requires a
+            ``miscentered_profile``. If None, all the clusters are centered.
 
         Returns
         -------
@@ -307,6 +404,7 @@ class ClusterWeakLensing:
             effective_inverse_critical_surface_mass_density,
             return_covariance=return_covariance,
             optical_selection_correction=opt_sel_corr,
+            miscentering_params=miscentering_params,
         )
         if opt_sel_corr is None:
             opt_sel_corr = 1.0

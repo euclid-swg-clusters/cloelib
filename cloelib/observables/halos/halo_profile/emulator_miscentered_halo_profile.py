@@ -64,7 +64,8 @@ class EmulatorMiscenteredHaloProfile(HaloProfileBase):
     misc_2h_n_sigma : float, optional
         In the exact miscentered 2-halo term, the centered profile is used for
         R > misc_2h_n_sigma * sigma_off, where the miscentering correction is of
-        order (sigma_off / R)^2. Default ``25``.
+        order (sigma_off / R)^2, and the Rice kernel is truncated 8 sigma_off
+        beyond it. Default ``25``.
 
     Notes
     -----
@@ -442,10 +443,13 @@ class EmulatorMiscenteredHaloProfile(HaloProfileBase):
         and the kernel is applied with a matrix product. The excess surface density
         is :math:`\Delta\Sigma_{\rm off}(R) = \bar\Sigma_{\rm off}(<R) -
         \Sigma_{\rm off}(R)`, i.e. the tangential shear around the offset centre.
-        For :math:`R > n_{\sigma}\,\sigma_{\rm off}` the miscentering correction is
-        of order :math:`(\sigma_{\rm off}/R)^2` and the centered profile is used.
-        The grid settings are given in the constructor (`misc_2h_R_min`,
-        `misc_2h_dlnR`, `misc_2h_n_sigma`).
+        For :math:`R > n_{\sigma}\,\sigma_{\rm off}`, with :math:`n_{\sigma}` =
+        `misc_2h_n_sigma` (default 25), the miscentering correction is of order
+        :math:`(\sigma_{\rm off}/R)^2` (below 0.2% at the default) and the centered
+        profile is used. For the smaller radii the kernel is truncated at
+        :math:`R' < (n_{\sigma} + 8)\,\sigma_{\rm off}`, where its Gaussian factor
+        is below :math:`e^{-32}`. The other grid settings are given in the
+        constructor (`misc_2h_R_min`, `misc_2h_dlnR`).
 
         Parameters
         ----------
