@@ -10,8 +10,7 @@
 import numpy as np
 
 # cloelib imports
-from cloelib.observables.clusters.auxiliary import photoz_rsd_correction
-from cloelib.observables.clusters.covariance import HaloCovariance
+from cloelib.auxiliary.cluster_covariance import get_NC_covariance
 from cloelib.summary_statistics.clusters.statistics_modeling import (
     ClusterStatisticsModeling,
 )
@@ -25,7 +24,8 @@ class ClusterCounts:
     def __init__(
         self,
         cluster_statitstics_modeling: ClusterStatisticsModeling,
-        covariance: HaloCovariance,
+        z_tab_integ: int = 31,
+        ell_max: int = 20,
     ):
         """
         Initializes the cluster counts
@@ -35,23 +35,33 @@ class ClusterCounts:
         cluster_statitstics_modeling : ClusterStatisticsModeling
             Cluster summary statistics modeling object, it contains functions
             for cluster statistics and tabled values for integration.
-        covariance : HaloCovariance
-            Halo covariance object
+        z_tab_integ : int, optional
+            Number of redshift points for the radial integration of the survey
+            window, used in the covariance. Default: 31.
+        ell_max : int, optional
+            Maximum angular multipole of the survey window, used in the
+            covariance. Default: 20.
         """
+        if not isinstance(z_tab_integ, (int, np.integer)) or z_tab_integ < 2:
+            raise ValueError("z_tab_integ must be an integer >= 2.")
+        if not isinstance(ell_max, (int, np.integer)) or ell_max < 0:
+            raise ValueError("ell_max must be a nonnegative integer.")
+
         # cluster counts summary statistics, contains tables for integrals
         # and functions to compute binned integrals of counts
         self.cluster_statitstics_modeling = cluster_statitstics_modeling
 
-        # observable objects
-        self.covariance = covariance
+        # survey window settings for the covariance
+        self.z_tab_integ = z_tab_integ
+        self.ell_max = ell_max
 
     def get_NC(
         self,
         z_obs_edges,
         lambda_obs_edges,
-        return_intermediate_products=True,
+        return_covariance=False,
     ):
-        """Computes binned quantities (counts+aux).
+        """Computes the cluster counts and, if requested, their covariance.
 
         Parameters
         ----------
@@ -59,171 +69,54 @@ class ClusterCounts:
             Edges of redshift bins for the integration.
         lambda_obs_edges : numpy.ndarray
             Edges of richness bins for the integration.
-        return_intermediate_products : bool
-            If true, also returns `intermediate_integration_products`, a dictionary
-            with the intermediate products computed.
+        return_covariance : bool, optional
+            If true, also returns the covariance of the cluster counts
+            (shot noise and sample covariance). Default: False.
 
         Returns
         -------
         cluster_counts : numpy.ndarray
             Number counts in redshift and richness bins
-        intermediate_integration_products (optional) : dict
-            Dictionary with intermidate products that can be used for other computations.
-            Returned only when `return_intermediate_products` is true.
-            Contains :
+        cov_cluster_counts : numpy.ndarray, optional
+            Covariance of the number counts, with shape
+            (z_obs, z_obs, lambda_obs, lambda_obs).
+            Returned only when `return_covariance` is true.
 
-                * window_lambda_obs (numpy.ndarray) : Integral of P(lamda_obs|M, ztrue) in lambda_obs bins.
-                * window_z_obs (numpy.ndarray) : Integral of P(z_obs|lambda_obs, ztrue) in z_obs bins.
+        Examples
+        --------
+        >>> counts = cluster_counts.get_NC(z_obs_edges, lambda_obs_edges)
+        >>> counts, cov = cluster_counts.get_NC(
+        ...     z_obs_edges, lambda_obs_edges, return_covariance=True
+        ... )
         """
 
         ############################################
         # Get cluster statistics modeling quantities
         ############################################
-        # integral of P(lambda_obs|M, z) on lambda_obs bins : (lambda_obs, M, ztrue)
-        window_lambda_obs = self.cluster_statitstics_modeling.window_richness_observed(
-            lambda_obs_edges
-        )
-        # integral of P(z_obs|lambda_obs, z) on z_obs bins : (z_obs, lambda_obs, ztrue)
-        window_z_obs = self.cluster_statitstics_modeling.window_z_observed(
-            z_obs_edges, lambda_obs_edges
+        # P(lambda_obs_bin,z_obs_bin|M, z): (z_obs_bin,lambda_obs_bin, ztrue, mass)
+        window_redshift_lambda_obs = (
+            self.cluster_statitstics_modeling.window_redshift_richness_observed(
+                z_obs_edges, lambda_obs_edges
+            )
         )
         # cluster counts : (z_obs, lambda_obs)
         cluster_counts = self.cluster_statitstics_modeling.integrate_probe_function_in_redshift(
-            # integral of P(lambda_obs|M, z)*dn/dM on lambda_obs bins and mass : (lambda_obs, ztrue)
+            # integral of P(lambda_obs_bin,z_obs_bin|M, z)*dn/dM on lambda_obs bins and mass : (lambda_obs, ztrue)
             self.cluster_statitstics_modeling.integrate_probe_function_in_mass(
-                np.ones((1, 1)), window_lambda_obs
+                np.ones((1, 1)), window_redshift_lambda_obs
             ),
-            window_z_obs,
         )
 
-        if not return_intermediate_products:
+        if not return_covariance:
             return cluster_counts
 
-        return cluster_counts, {
-            "window_lambda_obs": window_lambda_obs,
-            "window_z_obs": window_z_obs,
-        }
-
-    # -------------------
-    # cluster counts cov
-    # -------------------
-
-    def _compute_spatial_cov(self, z_obs_edges):
-        """Computes only spatial part of the covariance.
-
-        Parameters
-        ----------
-        z_obs_edges : numpy.ndarray
-            Edges of redshift bins for the integration.
-
-        Returns
-        -------
-        spatial_cov : numpy.ndarray
-            Spatial part of the covariance
-        """
-
-        z_obs_edges_size = len(z_obs_edges) - 1
-        z_mid = 0.5 * (z_obs_edges[1:] + z_obs_edges[:-1])
-
-        # power spectrum at the center of observed redshift bins (z_obs, k)
-        pk = self.cluster_statitstics_modeling.matter_statistics.matter_power_spectrum_cb(
-            z_mid, self.cluster_statitstics_modeling.tabulated_integrands["k"]
+        cov_cluster_counts = get_NC_covariance(
+            self.cluster_statitstics_modeling,
+            z_obs_edges,
+            lambda_obs_edges,
+            cluster_counts,
+            window_redshift_lambda_obs,
+            z_tab_integ=self.z_tab_integ,
+            ell_max=self.ell_max,
         )
-
-        # corrected halo Pk (only 0-th order correction is enough for number counts covariance)
-        # can neglect richness dependence here
-        pk *= photoz_rsd_correction(
-            self.cluster_statitstics_modeling.matter_statistics.background,
-            z_mid,
-            self.cluster_statitstics_modeling.tabulated_integrands["k"],
-            self.cluster_statitstics_modeling.selection_function.scatter_z_obs(
-                0, z_mid
-            ),
-        )[0]
-
-        # spherical harmonic expansion coefficients (covariance)
-        KL = self.covariance.Kl_coeff()
-
-        # compute spatial covariance (z_obs, z_obs)
-        spatial_cov = np.zeros((z_obs_edges_size, z_obs_edges_size))
-        for ind_z in range(z_obs_edges_size):
-            spatial_cov[ind_z, : (ind_z + 1)] = (
-                self.cluster_statitstics_modeling.integrate_probe_function_in_dk(
-                    np.sqrt(pk[ind_z] * pk[: (ind_z + 1)])
-                    * self.covariance.cov_window(
-                        ind_z,
-                        (
-                            z_obs_edges[ind_z],
-                            z_obs_edges[ind_z + 1],
-                        ),
-                        KL,
-                    ),
-                )
-            )
-            # fill 2nd half of symmetrical matrix
-            spatial_cov[: (ind_z + 1), ind_z] = spatial_cov[ind_z, : (ind_z + 1)]
-        return spatial_cov
-
-    def get_NC_covariance(
-        self, z_obs_edges, cluster_counts, window_lambda_obs, window_z_obs
-    ):
-        """Computes theoretical covariance for cluster counts, including shot noise and sample covariance
-
-        Parameters
-        ----------
-        z_obs_edges : numpy.ndarray
-            Edges of redshift bins for the integration.
-        cluster_counts : numpy.ndarray
-            Number counts in redshift and richness bins
-        window_lambda_obs : numpy.ndarray
-            Integral of P(lamda_obs|M, ztrue) in lambda_obs bins.
-            Dimensions: (lambda_obs, ztrue, M) with (ztrue, M) in cluster_statitstics_modeling.tabulated_integrands.
-            Is in the intermediate_integration_products output of get_NC.
-        window_z_obs : numpy.ndarray
-            Integral of P(z_obs|lambda_obs, ztrue) in z_obs bins.
-            Dimensions: (z_obs, lambda_obs, ztrue) with (ztrue) in cluster_statitstics_modeling.tabulated_integrands.
-            Is in the intermediate_integration_products output of get_NC.
-
-        Returns
-        -------
-        cov_cluster_counts : numpy.ndarray
-            Covariance number counts in redshift and richness bins
-        """
-
-        ############################################
-        # Get cluster statistics modeling quantities
-        ############################################
-
-        # integral of P(lambda_obs|M, z)*dn/dM*bias on lambda_obs bins and mass : (lambda_obs, ztrue)
-        # cluster integrated bias : (z_obs, lambda_obs)
-        halo_bias_mean_values = self.cluster_statitstics_modeling.integrate_probe_function_in_redshift(
-            # integral of P(lambda_obs|M, z)*dn/dM*bias on lambda_obs bins and mass : (lambda_obs, ztrue)
-            self.cluster_statitstics_modeling.integrate_probe_function_in_mass(
-                self.cluster_statitstics_modeling.tabulated_integrands["bias(ztrue,M)"],
-                window_lambda_obs,
-            ),
-            window_z_obs,
-        )
-
-        ####################
-        # Compute covraiance
-        ####################
-
-        # spatial component of covariance (z_obs, z_obs)
-        spatial_cov = self._compute_spatial_cov(z_obs_edges)
-
-        # shot noise (z_obs, z_obs, lambda_obs, lambda_obs)
-        _shot_noise = (
-            np.diag(cluster_counts.flatten())
-            .reshape(*cluster_counts.shape, *cluster_counts.shape)
-            .transpose(0, 2, 1, 3)
-        )
-
-        # total covariance = shot-noise + sample covariance (z_obs, z_obs, lambda_obs, lambda_obs)
-        cov_cluster_counts = _shot_noise + (
-            halo_bias_mean_values[np.newaxis, :, np.newaxis, :]
-            * halo_bias_mean_values[:, np.newaxis, :, np.newaxis]
-            * spatial_cov[:, :, np.newaxis, np.newaxis]
-        )
-
-        return cov_cluster_counts
+        return cluster_counts, cov_cluster_counts
