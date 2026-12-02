@@ -2,6 +2,7 @@
 
 import numpy as np
 from numpy.testing import assert_allclose, assert_equal, assert_raises
+from scipy.stats import rayleigh
 
 from cloelib.cosmology.camb_cosmology import CAMBBackground, CAMBLinearPerturbations
 from cloelib.observables.halos.halo_abundance import CastroHaloAbundance
@@ -608,28 +609,52 @@ def test_misc_profile_2h():
         R_test, z_test, sigma_off_test
     )
 
-    # 2-halo inclusion
-    for two_halo in ("sum", "max"):
-        print("    two_halo = %s" % two_halo)
-        profile.two_halo = two_halo
-        combine = np.add if two_halo == "sum" else np.maximum
+    # 2-halo inclusion, for the two forms of the miscentered 2-halo term
+    misc_2h = {
+        "exact": (
+            profile.surface_mass_density_2h_off(R_test, z_test, sigma_off_test),
+            profile.excess_surface_mass_density_2h_off(R_test, z_test, sigma_off_test),
+        ),
+        "semiapprox": (Sigma_2h, DeltaSigma_2h),
+    }
+    for two_halo_miscentering, (Sigma_2h_form, DeltaSigma_2h_form) in misc_2h.items():
+        profile.two_halo_miscentering = two_halo_miscentering
+        for two_halo in ("sum", "max"):
+            print(f"    two_halo = {two_halo}, {two_halo_miscentering}")
+            profile.two_halo = two_halo
+            combine = np.add if two_halo == "sum" else np.maximum
 
-        assert_allclose(
-            profile.surface_mass_density(
-                R_test, z_test, M_test, c_test, sigma_off_test, halo_bias=halo_bias
-            ),
-            combine(Sigma_1h, Sigma_2h[:, np.newaxis, :] * halo_bias[:, :, np.newaxis]),
-            rtol=1e-10,
+            assert_allclose(
+                profile.surface_mass_density(
+                    R_test, z_test, M_test, c_test, sigma_off_test, halo_bias=halo_bias
+                ),
+                combine(
+                    Sigma_1h,
+                    Sigma_2h_form[:, np.newaxis, :] * halo_bias[:, :, np.newaxis],
+                ),
+                rtol=1e-10,
+            )
+            assert_allclose(
+                profile.excess_surface_mass_density(
+                    R_test, z_test, M_test, c_test, sigma_off_test, halo_bias=halo_bias
+                ),
+                combine(
+                    DeltaSigma_1h,
+                    DeltaSigma_2h_form[:, np.newaxis, :] * halo_bias[:, :, np.newaxis],
+                ),
+                rtol=1e-10,
+            )
+    # semi-approximated vs exact form
+    print(
+        "    semiapprox / exact - 1, Sigma: %.1e, DeltaSigma: %.1e"
+        % (
+            np.abs(Sigma_2h / misc_2h["exact"][0] - 1.0).max(),
+            np.abs(DeltaSigma_2h / misc_2h["exact"][1] - 1.0).max(),
         )
-        assert_allclose(
-            profile.excess_surface_mass_density(
-                R_test, z_test, M_test, c_test, sigma_off_test, halo_bias=halo_bias
-            ),
-            combine(
-                DeltaSigma_1h,
-                DeltaSigma_2h[:, np.newaxis, :] * halo_bias[:, :, np.newaxis],
-            ),
-            rtol=1e-10,
+    )
+    with assert_raises(ValueError):
+        EmulatorMiscenteredHaloProfile(
+            _get_halo_model_properties(), two_halo_miscentering="approx"
         )
 
     # the 2-halo term needs the halo bias
@@ -670,3 +695,66 @@ def test_misc_profile_2h():
     for key, vals in _reference_vals.items():
         print("    %s" % key)
         assert_allclose(_computed_vals[key], **vals)
+
+
+def test_miscentered_2h_convolution():
+    # Exact average of the 2-halo term over a Rayleigh distribution of the offsets
+    print("# Miscentered 2-halo term (convolution)")
+
+    halo_model_properties = _get_halo_model_properties(
+        k=np.geomspace(1e-4, 100.0, 1000)
+    )
+    profile = EmulatorMiscenteredHaloProfile(halo_model_properties)
+    R_test = np.array([0.1, 0.3, 1.0, 3.0, 10.0])  # Mpc/h
+    z_test = np.array([0.3, 0.8])
+    sigma_off = 0.2  # Mpc/h
+
+    print("    Sigma vs brute-force average")
+    Sigma_off = profile.surface_mass_density_2h_off(R_test, z_test, sigma_off)
+    ln_roff = np.linspace(
+        np.log(rayleigh.ppf(1.0e-4, scale=sigma_off)),
+        np.log(rayleigh.ppf(1.0 - 1.0e-4, scale=sigma_off)),
+        120,
+    )
+    roff = np.exp(ln_roff)
+    theta = np.linspace(0.0, 2.0 * np.pi, 121)
+    dist = np.sqrt(
+        R_test[None, :, None] ** 2.0
+        + roff[:, None, None] ** 2.0
+        + 2.0
+        * R_test[None, :, None]
+        * roff[:, None, None]
+        * np.cos(theta)[None, None, :]
+    )
+    Sigma_dist = halo_model_properties.surface_mass_density_2h(
+        dist.ravel(), z_test
+    ).reshape((z_test.size,) + dist.shape)
+    weights = (rayleigh.pdf(roff, scale=sigma_off) * roff)[None, :, None]
+    Sigma_brute = np.trapezoid(
+        np.trapezoid(Sigma_dist, theta, axis=-1) / (2.0 * np.pi) * weights,
+        ln_roff,
+        axis=1,
+    )
+    assert_allclose(Sigma_off, Sigma_brute, rtol=1e-3)
+
+    print("    DeltaSigma for a small offset vs the centered J2 Hankel transform")
+    DeltaSigma_off = profile.excess_surface_mass_density_2h_off(R_test, z_test, 0.005)
+    assert_allclose(
+        DeltaSigma_off,
+        halo_model_properties.excess_surface_mass_density_2h(R_test, z_test),
+        atol=2e-3 * halo_model_properties.surface_mass_density_2h(R_test, z_test).max(),
+    )
+
+    print("    angular radius units")
+    D_A = (
+        halo_model_properties.angular_diameter_distance(z_test)
+        * halo_model_properties.background.h
+    )
+    R_arcmin = np.degrees(R_test[1] / D_A[0]) * 60.0 * np.ones(2)
+    assert_allclose(
+        profile.surface_mass_density_2h_off(
+            R_arcmin, z_test[:1], sigma_off, radius_units="arcmin"
+        )[0],
+        Sigma_off[0, 1],
+        rtol=1e-6,
+    )
