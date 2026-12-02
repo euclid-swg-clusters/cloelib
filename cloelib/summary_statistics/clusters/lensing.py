@@ -413,7 +413,8 @@ class ClusterWeakLensing:
             profile multiplying it by
             ``self.optical_selection_bias_correction(radius_mean, *opt_sel_bias_params)``,
             with ``radius_mean`` the centers of the radial bins.
-            The values must be ``opt_sel_bias_params=(R0, A, alpha, beta, gamma)``,
+            The values must be
+            ``opt_sel_bias_params=(R0, A, alpha, beta, gamma, offset)``,
             where each individual parameter must be either float or have shape
             (redshift, richness) bins.
         return_covariance : bool, optional
@@ -477,6 +478,10 @@ class ClusterWeakLensing:
         # output : (z_obs, lambda_obs, radius)
         opt_sel_corr = None
         if opt_sel_bias_params is not None:
+            if len(opt_sel_bias_params) != 6:
+                raise ValueError(
+                    "opt_sel_bias_params must be (R0, A, alpha, beta, gamma, offset)."
+                )
             # correction at the center of the radial bins : (z_obs, lambda_obs, radius)
             opt_sel_corr = self.optical_selection_bias_correction(
                 0.5 * (radius_edges[:-1] + radius_edges[1:]),
@@ -503,7 +508,7 @@ class ClusterWeakLensing:
         return gt_mean_values * opt_sel_corr, cov_gt
 
     @staticmethod
-    def optical_selection_bias_correction(R, R0, A, alpha, beta, gamma):
+    def optical_selection_bias_correction(R, R0, A, alpha, beta, gamma, offset):
         r"""
         Correction for the weak lensing optical selection bias to account for
         miscentering and projection effects. To be multiplied directly to the WL
@@ -512,10 +517,11 @@ class ClusterWeakLensing:
 
         ..math:
             B(R) = A \left(\frac{R}{R_0}\right)^{\alpha}
-            \left[1 + \left(\frac{R}{R_0}\right)^{\gamma}\right]^{\frac{\beta - \alpha}{\gamma}} + 1
+            \left[1 + \left(\frac{R}{R_0}\right)^{\gamma}\right]^{\frac{\beta - \alpha}{\gamma}}
+            + \mathrm{offset}
 
-        so that the correction scales as :math:`R^\alpha` at small radii and as
-        :math:`R^\beta` at large radii.
+        so that the deviation from the offset scales as :math:`R^\alpha` at small
+        radii and as :math:`R^\beta` at large radii.
 
         Parameters
         ----------
@@ -531,6 +537,9 @@ class ClusterWeakLensing:
             Slope at large radii
         gamma: float, numpy.ndarray
             Smoothness of the transition between slopes
+        offset: float, numpy.ndarray
+            Value of the correction at small radii (1 for no correction there).
+            A value different from 1 rescales the 1-halo term too.
 
         All parameters must be broadcastable with R.
 
@@ -542,6 +551,6 @@ class ClusterWeakLensing:
         """
         # Note:
         # Reasonable values for the parameters are: R0=1.20cMpc/h, A=0.20, alpha=4.0,
-        # beta=−0.3 , gamma=1.6
+        # beta=−0.3 , gamma=1.6, offset=1.0
         x = R / R0
-        return A * x**alpha * (1 + x**gamma) ** ((beta - alpha) / gamma) + 1
+        return A * x**alpha * (1 + x**gamma) ** ((beta - alpha) / gamma) + offset

@@ -344,8 +344,8 @@ def test_gt_covariance():
     ).get_gt(z_obs_edges, lambda_obs_edges, radius_edges, return_covariance=True)
     assert np.all(np.diagonal(cov_noisy[0, 0, 0, 0]) > np.diagonal(cov[0, 0, 0, 0]))
     print("    optical selection bias")
-    # reference values of Ingrao et al. 2026 (R0, A, alpha, beta, gamma)
-    opt_sel_bias_params = (1.2, 0.2, 4.0, -0.3, 1.6)
+    # reference values of Ingrao et al. 2026 (R0, A, alpha, beta, gamma, offset)
+    opt_sel_bias_params = (1.2, 0.2, 4.0, -0.3, 1.6, 1.0)
     opt_sel_corr = cluster_wl.optical_selection_bias_correction(
         0.5 * (radius_edges[:-1] + radius_edges[1:]), *opt_sel_bias_params
     )
@@ -373,6 +373,31 @@ def test_gt_covariance():
         return_covariance=True,
     )
     assert_allclose(cov_from_gt_corr, cov_corr, rtol=1e-12)
+    # the offset shifts the correction at all radii
+    gt_corr = cluster_wl.get_gt(
+        z_obs_edges,
+        lambda_obs_edges,
+        radius_edges,
+        opt_sel_bias_params=opt_sel_bias_params,
+    )
+    assert_allclose(
+        cluster_wl.get_gt(
+            z_obs_edges,
+            lambda_obs_edges,
+            radius_edges,
+            opt_sel_bias_params=(*opt_sel_bias_params[:5], 0.9),
+        ),
+        gt_corr * (opt_sel_corr - 0.1) / opt_sel_corr,
+        rtol=1e-12,
+    )
+    # all six parameters are required
+    with assert_raises(ValueError):
+        cluster_wl.get_gt(
+            z_obs_edges,
+            lambda_obs_edges,
+            radius_edges,
+            opt_sel_bias_params=opt_sel_bias_params[:5],
+        )
     # covariance implemented only for the reduced shear
     with assert_raises(ValueError):
         cluster_wl._get_profile(
