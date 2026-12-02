@@ -404,6 +404,67 @@ def test_gt_covariance():
             z_obs_edges, lambda_obs_edges, radius_edges, return_covariance=True
         )
 
+    print("    miscentering")
+    sigma_off = 0.3  # physical Mpc/h
+    _, terms_misc = cluster_wl_cov.get_gt_covariance(
+        z_obs_edges,
+        lambda_obs_edges,
+        radius_edges,
+        **lens_sample,
+        return_terms=True,
+        miscentering_params=(0.7, sigma_off),
+    )
+    # only the intrinsic term depends on the cluster profile
+    for name in ("shape", "lss"):
+        assert_allclose(terms_misc[name], terms[name], rtol=1e-12)
+    # the miscentering lowers the variance of the intrinsic term
+    _diag_intr = np.diagonal(
+        np.diagonal(np.diagonal(terms["intr"]), axis1=0, axis2=1), axis1=0, axis2=1
+    )
+    _diag_intr_misc = np.diagonal(
+        np.diagonal(np.diagonal(terms_misc["intr"]), axis1=0, axis2=1),
+        axis1=0,
+        axis2=1,
+    )
+    assert np.all(_diag_intr_misc[_diag_intr > 0.0] < _diag_intr[_diag_intr > 0.0])
+    # centered clusters, or vanishing offsets: no change
+    for miscentering_params in ((1.0, sigma_off), (0.7, 1.0e-8)):
+        assert_allclose(
+            cluster_wl_cov.get_gt_covariance(
+                z_obs_edges,
+                lambda_obs_edges,
+                radius_edges,
+                **lens_sample,
+                miscentering_params=miscentering_params,
+            ),
+            cov,
+            rtol=1e-12,
+        )
+    # mixture of populations
+    assert_allclose(
+        cluster_wl_cov.get_gt_covariance(
+            z_obs_edges,
+            lambda_obs_edges,
+            radius_edges,
+            **lens_sample,
+            miscentering_params=((0.7, None), (0.3, sigma_off)),
+        ),
+        terms_misc["shape"] + terms_misc["lss"] + terms_misc["intr"],
+        rtol=1e-12,
+    )
+    # Fourier transform of the Rayleigh distribution of the offsets, comoving
+    z_true = cluster_statistics_modeling.tabulated_integrands["ztrue"]
+    k_limber = (cluster_wl_cov.ell + 0.5) / (
+        background.comoving_distance(z_true)[:, np.newaxis] * _h
+    )
+    assert_allclose(
+        cluster_wl_cov._miscentering_factor((0.7, sigma_off), z_true),
+        0.7
+        + 0.3
+        * np.exp(-0.5 * (k_limber * sigma_off * (1.0 + z_true[:, np.newaxis])) ** 2),
+        rtol=1e-12,
+    )
+
     print("    source samples")
     # in the first z_obs bin, the clusters with z_true + Delta_z below the lower edge
     # of the tomographic bin selected at the bin center have a different source sample

@@ -925,7 +925,14 @@ class ClusterWeakLensingCovariance:
             axis=3,
         )
 
-    def _cl_hkappa(self, lens_sample, pk_lin_limber, F_kappa_ztrue, assignment):
+    def _cl_hkappa(
+        self,
+        lens_sample,
+        pk_lin_limber,
+        F_kappa_ztrue,
+        assignment,
+        miscentering_factor=None,
+    ):
         r"""Halo-convergence angular power spectrum (Wu et al. 2019, Eq. 8), with
         the halo-matter power spectrum given by the 1-halo (NFW) and 2-halo terms,
         for the halos with source sample s and the convergence of the source
@@ -937,6 +944,8 @@ class ClusterWeakLensingCovariance:
             \left[\frac{1}{n_i(z)}\int dM \frac{dn}{dM} W_i(M,z)\frac{M}{\bar\rho_{cb}}u(k|M,z)
             + b_i(z) P_{\rm lin}(k, z)\right]_{k=(\ell+1/2)/\chi(z)}
 
+        multiplied by the miscentering factor, if given.
+
         Parameters
         ----------
         lens_sample : dict
@@ -947,6 +956,9 @@ class ClusterWeakLensingCovariance:
             Lensing window of the source samples, shape (tomo_bins, ztrue).
         assignment : numpy.ndarray
             Output of `_source_assignment`, shape (z_obs, ztrue).
+        miscentering_factor : numpy.ndarray, None
+            Output of `_miscentering_factor`, shape (ztrue, ell). If None, the
+            clusters are centered.
 
         Returns
         -------
@@ -1000,6 +1012,8 @@ class ClusterWeakLensingCovariance:
         p_hm_2h = lens_sample["bias_dN_dz"][..., np.newaxis] * pk_lin_limber
 
         p_hm = (p_hm_1h + p_hm_2h) / chi[:, np.newaxis] ** 2.0
+        if miscentering_factor is not None:
+            p_hm = p_hm * miscentering_factor
 
         # source samples of the clusters with nonzero density
         n_tomo = F_kappa_ztrue.shape[0]
@@ -1013,6 +1027,49 @@ class ClusterWeakLensingCovariance:
                     F_kappa_ztrue[t][:, np.newaxis] * p_hm_s, x=z_true, axis=2
                 )
         return cl_hk
+
+    def _miscentering_factor(self, miscentering_params, z_true):
+        r"""Fourier transform of the distribution of the cluster offsets, at the
+        Limber wavenumber, averaged over the populations of clusters:
+
+        ..math:
+            \tilde{W}_{\rm off}(\ell, z) = \sum_i f_i
+            \exp\left[-\frac{k^2 \sigma_{{\rm off}, i}^2 (1+z)^2}{2}\right],
+            \quad k = \frac{\ell+1/2}{\chi(z)}
+
+        i.e. the 2D Fourier transform of a Rayleigh distribution of the offsets
+        with physical scale :math:`\sigma_{{\rm off}, i}`, converted to comoving
+        (1 for the centered populations).
+
+        Parameters
+        ----------
+        miscentering_params : tuple
+            ``(f_cen, sigma_off)`` or ``((f_1, sigma_off_1), ...)``, with
+            sigma_off in physical Mpc/h (see `ClusterWeakLensing._get_profile`).
+        z_true : numpy.ndarray
+            True redshifts of the clusters.
+
+        Returns
+        -------
+        numpy.ndarray
+            Shape: (ztrue, ell).
+        """
+        # comoving Limber wavenumber : (ztrue, ell)
+        k_limber = (self.ell[np.newaxis, :] + 0.5) / self._comoving_distance(z_true)[
+            :, np.newaxis
+        ]
+        factor = np.zeros(k_limber.shape)
+        for fraction, sigma_off in self.cluster_weak_lensing._miscentering_mixture(
+            miscentering_params
+        ):
+            if sigma_off is None:
+                factor += fraction
+            else:
+                sigma_off_comoving = sigma_off * (1.0 + z_true[:, np.newaxis])
+                factor += fraction * np.exp(
+                    -0.5 * (k_limber * sigma_off_comoving) ** 2.0
+                )
+        return factor
 
     def _cl_kappakappa(self, F_kappa_los):
         r"""Convergence angular power spectrum (Wu et al. 2019, Eq. 6):
@@ -1068,6 +1125,7 @@ class ClusterWeakLensingCovariance:
         optical_selection_correction=None,
         cross_richness=True,
         return_terms=False,
+        miscentering_params=None,
     ):
         """Compute the Gaussian covariance of the reduced shear profile.
 
@@ -1103,6 +1161,15 @@ class ClusterWeakLensingCovariance:
         return_terms : bool
             If True, returns also the shape noise, LSS and intrinsic terms
             (Wu et al. 2019, Eqs. 11-13), which sum to the covariance.
+        miscentering_params : tuple, None
+            ``(f_cen, sigma_off)`` or ``((f_1, sigma_off_1), ...)`` (see
+            `ClusterWeakLensing._get_profile`). If not None, the halo-convergence
+            spectrum of the intrinsic term is multiplied by the Fourier transform
+            of the distribution of the offsets (see `_miscentering_factor`). The
+            halo clustering of the shape noise and LSS terms is computed with the
+            centered clusters, since the offsets are much smaller than the
+            scales where the halo clustering is not dominated by the shot noise.
+            If None, the clusters are centered.
 
         Returns
         -------
@@ -1181,7 +1248,15 @@ class ClusterWeakLensingCovariance:
         )
         # halos with source sample s and convergence of the source sample t :
         # (z_obs, lambda_obs, tomo s, tomo t, ell)
-        cl_hk = self._cl_hkappa(lens_sample, pk_lin_limber, F_kappa_ztrue, assignment)
+        cl_hk = self._cl_hkappa(
+            lens_sample,
+            pk_lin_limber,
+            F_kappa_ztrue,
+            assignment,
+            miscentering_factor=None
+            if miscentering_params is None
+            else self._miscentering_factor(miscentering_params, z_true),
+        )
 
         if not cross_richness:
             _identity = np.identity(lambda_obs_edges_size)[np.newaxis, :, :, np.newaxis]
@@ -1294,6 +1369,7 @@ def get_gt_covariance(
     cluster_counts,
     optical_selection_correction=None,
     covariance_settings=None,
+    miscentering_params=None,
 ):
     """Computes the Gaussian covariance of the reduced shear profile
     (shape noise, LSS and intrinsic terms, Wu et al. 2019).
@@ -1326,6 +1402,10 @@ def get_gt_covariance(
         Keyword arguments of `ClusterWeakLensingCovariance` (e.g. n_eff,
         sigma_e, nonlinear_perturbations, source_selection). If None, its
         defaults are used.
+    miscentering_params : tuple, None
+        ``(f_cen, sigma_off)`` or ``((f_1, sigma_off_1), ...)``, applied to the
+        intrinsic term (see `ClusterWeakLensingCovariance.get_gt_covariance`).
+        If None, the clusters are centered.
 
     Returns
     -------
@@ -1344,4 +1424,5 @@ def get_gt_covariance(
         number_density,
         cluster_counts,
         optical_selection_correction=optical_selection_correction,
+        miscentering_params=miscentering_params,
     )

@@ -1,6 +1,7 @@
 import numpy as np
 from numpy.testing import assert_allclose, assert_raises
 
+from cloelib.auxiliary.cluster_covariance import get_gt_covariance
 from cloelib.cosmology.camb_cosmology import CAMBBackground, CAMBLinearPerturbations
 from cloelib.observables.halos.halo_abundance import CastroHaloAbundance
 from cloelib.observables.halos.halo_mass_observable import (
@@ -206,6 +207,26 @@ def test_lensing_miscentering():
         / counts[..., np.newaxis],
         rtol=1e-10,
     )
+
+    print("    covariance")
+    # the miscentering parameters are passed to the covariance
+    _, cov_misc = cluster_wl.get_gt(
+        *args, miscentering_params=(0.7, sigma_off), return_covariance=True
+    )
+    _, cov_cen = cluster_wl.get_gt(*args, return_covariance=True)
+    assert_allclose(
+        cov_misc,
+        get_gt_covariance(
+            cluster_wl,
+            *args,
+            window,
+            csm.integrate_probe_function_in_mass(np.ones((1, 1)), window),
+            counts,
+            miscentering_params=(0.7, sigma_off),
+        ),
+        rtol=1e-12,
+    )
+    assert not np.allclose(cov_misc, cov_cen, rtol=1.0e-3, atol=0.0)
 
     print("    invalid inputs")
     # fractions outside [0, 1] or not summing to 1

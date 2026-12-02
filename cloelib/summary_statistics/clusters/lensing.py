@@ -120,8 +120,9 @@ class ClusterWeakLensing:
             returns the reduced shear, else it returns the excess surface density.
         return_covariance : bool, optional
             If true, also returns the covariance of the reduced shear, computed
-            by `get_gt_covariance` with `covariance_settings`. Implemented only
-            for the reduced shear. Default: False.
+            by `get_gt_covariance` with `covariance_settings` and
+            `miscentering_params`. Implemented only for the reduced shear.
+            Default: False.
         optical_selection_correction : numpy.ndarray, None
             Optical selection bias correction of the reduced shear, with shape
             broadcastable to (z_obs, lambda_obs, radius), used only in the
@@ -321,6 +322,7 @@ class ClusterWeakLensing:
             cluster_counts,
             optical_selection_correction=optical_selection_correction,
             covariance_settings=self.covariance_settings,
+            miscentering_params=miscentering_params,
         )
         return wl_profile_mean_values, cov_gt
 
@@ -442,7 +444,8 @@ class ClusterWeakLensing:
             Covariance of the reduced shear, diagonal in redshift bins, with shape
             (z_obs, z_obs, lambda_obs, lambda_obs, radius, radius). With
             `opt_sel_bias_params`, the optical selection bias correction is
-            applied also to its intrinsic term (see `get_gt_covariance`).
+            applied also to its intrinsic term (see `get_gt_covariance`), as
+            the miscentering with `miscentering_params`.
             Returned only when `return_covariance` is true.
 
         Examples
