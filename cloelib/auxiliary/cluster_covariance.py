@@ -650,35 +650,6 @@ class ClusterWeakLensingCovariance:
         """Comoving distance (units: Mpc/h)."""
         return self.background.comoving_distance(z) * self.background.h
 
-    def _inverse_sigma_crit_comoving(self, z_lens, z_sources):
-        r"""Inverse of the comoving critical surface mass density,
-        :math:`(1+z_l)^2/\Sigma_{\rm crit}`, set to zero for z_sources <= z_lens.
-
-        Parameters
-        ----------
-        z_lens : numpy.ndarray
-            Lens redshifts, shape (z_lens,).
-        z_sources : numpy.ndarray
-            Source redshifts, shape (z_sources,).
-
-        Returns
-        -------
-        numpy.ndarray
-            Inverse comoving critical surface mass density (units: Mpc^2 / h / Msun).
-            Shape: (z_lens, z_sources).
-        """
-        fact = (units.SPEED_OF_LIGHT / 1.0e3 / units.MPC_TO_KM) ** 2.0 / (
-            4.0 * np.pi * units.GRAVITATIONAL_CONSTANT
-        )  # Msun/Mpc
-        chi_l = self._comoving_distance(z_lens)[:, np.newaxis]
-        chi_s = self._comoving_distance(z_sources)[np.newaxis, :]
-        inv_sig_crit = (
-            chi_l * (chi_s - chi_l) / chi_s * (1.0 + z_lens[:, np.newaxis]) / fact
-        )
-        return np.where(
-            z_sources[np.newaxis, :] > z_lens[:, np.newaxis], inv_sig_crit, 0.0
-        )
-
     def _source_windows(self, z_lens):
         r"""Lensing window function of the source sample starting at each
         tomographic bin t (Wu et al. 2019, Eq. 7):
@@ -706,8 +677,21 @@ class ClusterWeakLensingCovariance:
         """
         n_tomo = self.profile.z_min_tomo_bin.size
         z_s = np.linspace(0.0, self.profile.zs_max, self.z_sources_size)
+
+        # inverse of the comoving critical surface mass density,
+        # (1+z_l)^2 / Sigma_crit (units: Mpc^2 / h / Msun), zero for z_s <= z_l :
+        # (z_lens, z_sources)
+        fact = (units.SPEED_OF_LIGHT / 1.0e3 / units.MPC_TO_KM) ** 2.0 / (
+            4.0 * np.pi * units.GRAVITATIONAL_CONSTANT
+        )  # Msun/Mpc
+        chi_l = self._comoving_distance(z_lens)[:, np.newaxis]
+        chi_s = self._comoving_distance(z_s)[np.newaxis, :]
         with np.errstate(divide="ignore", invalid="ignore"):
-            inv_sig_crit = self._inverse_sigma_crit_comoving(z_lens, z_s)
+            inv_sig_crit = np.where(
+                z_s[np.newaxis, :] > z_lens[:, np.newaxis],
+                chi_l * (chi_s - chi_l) / chi_s * (1.0 + z_lens[:, np.newaxis]) / fact,
+                0.0,
+            )
         F_kappa = np.array(
             [
                 self.mean_matter_density
@@ -850,21 +834,18 @@ class ClusterWeakLensingCovariance:
     # angular power spectra
     # ------------------------
 
-    def _lens_sample(
-        self, z_obs_edges, lambda_obs_edges, intermediate_integration_products=None
-    ):
+    def _lens_sample(self, window_redshift_lambda_obs, number_density, cluster_counts):
         r"""Lens sample quantities predicted from the halo mass function.
 
         Parameters
         ----------
-        z_obs_edges : numpy.ndarray
-            Edges of redshift bins.
-        lambda_obs_edges : numpy.ndarray
-            Edges of richness bins.
-        intermediate_integration_products : dict, None
-            Intermediate products of ClusterWeakLensing (see `get_gt_covariance`).
-            If provided, the window function, number density and cluster counts
-            are taken from it instead of being recomputed.
+        window_redshift_lambda_obs : numpy.ndarray
+            P(lambda_obs_bin, z_obs_bin|M, ztrue), (z_obs, lambda_obs, ztrue, M).
+        number_density : numpy.ndarray
+            Integral of P(lambda_obs_bin, z_obs_bin|M, ztrue)*dn/dM over mass,
+            (z_obs, lambda_obs, ztrue).
+        cluster_counts : numpy.ndarray
+            Number counts in redshift and richness bins, (z_obs, lambda_obs).
 
         Returns
         -------
@@ -877,35 +858,14 @@ class ClusterWeakLensingCovariance:
                 * bias_dN_dz (numpy.ndarray) : b_eff(ztrue) * p(ztrue), (z_obs, lambda_obs, ztrue).
                 * z_eff (numpy.ndarray) : Mean true redshift, (z_obs, lambda_obs).
         """
-        csm = self.cluster_statitstics_modeling
-        dv_dz = csm.tabulated_integrands["dv/dz(ztrue)"]
+        dv_dz = self.cluster_statitstics_modeling.tabulated_integrands["dv/dz(ztrue)"]
 
-        if intermediate_integration_products is None:
-            # P(lambda_obs_bin,z_obs_bin|M, z) : (z_obs, lambda_obs, ztrue, M)
-            window_redshift_lambda_obs = csm.window_redshift_richness_observed(
-                z_obs_edges, lambda_obs_edges
-            )
-            # comoving number density of the lens sample : (z_obs, lambda_obs, ztrue)
-            number_density = csm.integrate_probe_function_in_mass(
-                np.ones((1, 1)), window_redshift_lambda_obs
-            )
-            # cluster counts : (z_obs, lambda_obs)
-            cluster_counts = csm.integrate_probe_function_in_redshift(number_density)
-        else:
-            window_redshift_lambda_obs = intermediate_integration_products[
-                "window_redshift_lambda_obs"
-            ]
-            number_density = intermediate_integration_products["number_density"]
-            cluster_counts = intermediate_integration_products["cluster_counts"]
-            expected_shape = (len(z_obs_edges) - 1, len(lambda_obs_edges) - 1)
-            if cluster_counts.shape != expected_shape:
-                raise ValueError(
-                    f"The intermediate integration products have {cluster_counts.shape} "
-                    f"(z_obs, lambda_obs) bins, expected {expected_shape}."
-                )
         # bias weighted comoving number density : (z_obs, lambda_obs, ztrue)
-        bias_number_density = csm.integrate_probe_function_in_mass(
-            csm.tabulated_integrands["bias(ztrue,M)"], window_redshift_lambda_obs
+        bias_number_density = (
+            self.cluster_statitstics_modeling.integrate_probe_function_in_mass(
+                self.cluster_statitstics_modeling.tabulated_integrands["bias(ztrue,M)"],
+                window_redshift_lambda_obs,
+            )
         )
 
         _norm = np.divide(
@@ -921,8 +881,8 @@ class ClusterWeakLensingCovariance:
             "dN_dz": dN_dz,
             "bias_dN_dz": bias_number_density * _norm,
             "z_eff": simpson(
-                dN_dz * csm.tabulated_integrands["ztrue"],
-                x=csm.tabulated_integrands["ztrue"],
+                dN_dz * self.cluster_statitstics_modeling.tabulated_integrands["ztrue"],
+                x=self.cluster_statitstics_modeling.tabulated_integrands["ztrue"],
                 axis=2,
             ),
         }
@@ -950,8 +910,7 @@ class ClusterWeakLensingCovariance:
         numpy.ndarray
             Shape: (z_obs, lambda_obs, lambda_obs, ell).
         """
-        csm = self.cluster_statitstics_modeling
-        z_true = csm.tabulated_integrands["ztrue"]
+        z_true = self.cluster_statitstics_modeling.tabulated_integrands["ztrue"]
         dV_dzdO = derived_cosmology.dV_dzdO(self.background, z_true, hubble_units=True)
         bias_dN_dz = lens_sample["bias_dN_dz"]
         return simpson(
@@ -995,9 +954,8 @@ class ClusterWeakLensingCovariance:
             Zero for the source samples not used. Shape: (z_obs, lambda_obs,
             tomo_bins s, tomo_bins t, ell).
         """
-        csm = self.cluster_statitstics_modeling
-        z_true = csm.tabulated_integrands["ztrue"]
-        mass = csm.tabulated_integrands["M"]
+        z_true = self.cluster_statitstics_modeling.tabulated_integrands["ztrue"]
+        mass = self.cluster_statitstics_modeling.tabulated_integrands["M"]
         chi = self._comoving_distance(z_true)
         window = lens_sample["window_redshift_lambda_obs"]
 
@@ -1022,7 +980,7 @@ class ClusterWeakLensingCovariance:
 
         # 1-halo term times p_i(z) : (z_obs, lambda_obs, ztrue, ell)
         _norm = np.divide(
-            csm.tabulated_integrands["dv/dz(ztrue)"],
+            self.cluster_statitstics_modeling.tabulated_integrands["dv/dz(ztrue)"],
             lens_sample["cluster_counts"][:, :, np.newaxis],
             out=np.zeros(lens_sample["dN_dz"].shape),
             where=lens_sample["cluster_counts"][:, :, np.newaxis] != 0,
@@ -1030,7 +988,7 @@ class ClusterWeakLensingCovariance:
         p_hm_1h = (
             np.concatenate(
                 [
-                    csm.integrate_probe_function_in_mass(
+                    self.cluster_statitstics_modeling.integrate_probe_function_in_mass(
                         mass_profile, window[ind_z : ind_z + 1, :, :, :, np.newaxis]
                     )
                     for ind_z in range(window.shape[0])
@@ -1104,9 +1062,12 @@ class ClusterWeakLensingCovariance:
         z_obs_edges,
         lambda_obs_edges,
         radius_edges,
+        window_redshift_lambda_obs,
+        number_density,
+        cluster_counts,
+        optical_selection_correction=None,
         cross_richness=True,
         return_terms=False,
-        intermediate_integration_products=None,
     ):
         """Compute the Gaussian covariance of the reduced shear profile.
 
@@ -1118,17 +1079,30 @@ class ClusterWeakLensingCovariance:
             Edges of richness bins for the integration.
         radius_edges : numpy.ndarray
             Edges of radial bins for the profile (units: physical Mpc/h).
+        window_redshift_lambda_obs : numpy.ndarray
+            P(lambda_obs_bin, z_obs_bin|M, ztrue), with shape
+            (z_obs, lambda_obs, ztrue, M), computed in ClusterWeakLensing with the
+            same redshift and richness bins.
+        number_density : numpy.ndarray
+            Integral of P(lambda_obs_bin, z_obs_bin|M, ztrue)*dn/dM over mass,
+            with shape (z_obs, lambda_obs, ztrue).
+        cluster_counts : numpy.ndarray
+            Number counts in redshift and richness bins, (z_obs, lambda_obs).
+        optical_selection_correction : numpy.ndarray, None
+            Multiplicative correction C(R) of the reduced shear profile for the
+            optical selection bias, at the center of the radial bins, broadcastable
+            to (z_obs, lambda_obs, radius) (see
+            `ClusterWeakLensing.optical_selection_bias_correction`). If not None,
+            the intrinsic term, which depends on the cluster profile, is
+            multiplied by C_i(R_a) C_j(R_b). The correction is applied locally in
+            radius, i.e. neglecting the mixing of the radial scales in the ell
+            integral, a good approximation for a correction varying slowly with R.
         cross_richness : bool
             If True, computes also the covariance between different richness
             bins in the same redshift bin, else only the auto richness blocks.
         return_terms : bool
             If True, returns also the shape noise, LSS and intrinsic terms
             (Wu et al. 2019, Eqs. 11-13), which sum to the covariance.
-        intermediate_integration_products : dict, None
-            Intermediate products of ClusterWeakLensing (window function, number
-            density and cluster counts), computed with the same redshift and
-            richness bins, as passed by `ClusterWeakLensing.get_gt` with
-            ``return_covariance=True``. If None, they are recomputed.
 
         Returns
         -------
@@ -1141,8 +1115,7 @@ class ClusterWeakLensingCovariance:
             Dictionary with the "shape", "lss" and "intr" terms, same dimension
             as cov_gt. Returned only when `return_terms` is true.
         """
-        csm = self.cluster_statitstics_modeling
-        z_true = csm.tabulated_integrands["ztrue"]
+        z_true = self.cluster_statitstics_modeling.tabulated_integrands["ztrue"]
         z_obs_edges_size = len(z_obs_edges) - 1
         lambda_obs_edges_size = len(lambda_obs_edges) - 1
         radius_edges_size = len(radius_edges) - 1
@@ -1150,8 +1123,14 @@ class ClusterWeakLensingCovariance:
         ##############################
         # Lens and source sample
         ##############################
+        expected_shape = (z_obs_edges_size, lambda_obs_edges_size)
+        if cluster_counts.shape != expected_shape:
+            raise ValueError(
+                f"The lens sample has {cluster_counts.shape} (z_obs, lambda_obs) "
+                f"bins, expected {expected_shape}."
+            )
         lens_sample = self._lens_sample(
-            z_obs_edges, lambda_obs_edges, intermediate_integration_products
+            window_redshift_lambda_obs, number_density, cluster_counts
         )
         # lens surface density in sr^-1 : (z_obs, lambda_obs)
         n_lens = lens_sample["cluster_counts"] / self.survey_solid_angle
@@ -1176,9 +1155,11 @@ class ClusterWeakLensingCovariance:
         # Angular power spectra
         ##############################
         chi_true = self._comoving_distance(z_true)
-        k_table = csm.tabulated_integrands["k"]
+        k_table = self.cluster_statitstics_modeling.tabulated_integrands["k"]
         pk_lin_limber = self._limber_power_spectrum(
-            csm.halo_model_properties.matter_power_spectrum_cb(z_true, k_table),
+            self.cluster_statitstics_modeling.halo_model_properties.matter_power_spectrum_cb(
+                z_true, k_table
+            ),
             k_table,
             chi_true,
             self.ell,
@@ -1264,6 +1245,17 @@ class ClusterWeakLensingCovariance:
             for name, integrand in _integrands.items()
         }
 
+        # optical selection bias of the profile in the intrinsic term : (z_obs, lambda_obs, radius)
+        if optical_selection_correction is not None:
+            _corr = np.broadcast_to(
+                optical_selection_correction,
+                (z_obs_edges_size, lambda_obs_edges_size, radius_edges_size),
+            )
+            terms["intr"] *= (
+                _corr[:, :, np.newaxis, :, np.newaxis]
+                * _corr[:, np.newaxis, :, np.newaxis, :]
+            )
+
         # lens shot noise x shape noise, using int ell dell/2pi J2_a J2_b = delta_ab/A_a
         # (Wu et al. 2019, App. B): sigma_e^2 / (N_h n_s A_a)
         annulus_area = np.pi * (
@@ -1297,7 +1289,10 @@ def get_gt_covariance(
     z_obs_edges,
     lambda_obs_edges,
     radius_edges,
-    intermediate_integration_products=None,
+    window_redshift_lambda_obs,
+    number_density,
+    cluster_counts,
+    optical_selection_correction=None,
     covariance_settings=None,
 ):
     """Computes the Gaussian covariance of the reduced shear profile
@@ -1314,10 +1309,19 @@ def get_gt_covariance(
         Edges of richness bins for the integration.
     radius_edges : numpy.ndarray
         Edges of radial bins for the profile (units: physical Mpc/h).
-    intermediate_integration_products : dict, None
-        Window function, number density and cluster counts computed in
-        ClusterWeakLensing.get_gt with the same redshift and richness bins.
-        If None, they are recomputed.
+    window_redshift_lambda_obs : numpy.ndarray
+        P(lambda_obs_bin, z_obs_bin|M, ztrue), with shape
+        (z_obs, lambda_obs, ztrue, M). Computed in ClusterWeakLensing._get_profile.
+    number_density : numpy.ndarray
+        Integral of P(lambda_obs_bin, z_obs_bin|M, ztrue)*dn/dM over mass,
+        with shape (z_obs, lambda_obs, ztrue).
+    cluster_counts : numpy.ndarray
+        Number counts in redshift and richness bins, (z_obs, lambda_obs).
+    optical_selection_correction : numpy.ndarray, None
+        Multiplicative correction of the reduced shear profile for the optical
+        selection bias, broadcastable to (z_obs, lambda_obs, radius), applied to
+        the intrinsic term (see `ClusterWeakLensingCovariance.get_gt_covariance`).
+        If None, no correction.
     covariance_settings : dict, None
         Keyword arguments of `ClusterWeakLensingCovariance` (e.g. n_eff,
         sigma_e, nonlinear_perturbations, source_selection). If None, its
@@ -1336,5 +1340,8 @@ def get_gt_covariance(
         z_obs_edges,
         lambda_obs_edges,
         radius_edges,
-        intermediate_integration_products=intermediate_integration_products,
+        window_redshift_lambda_obs,
+        number_density,
+        cluster_counts,
+        optical_selection_correction=optical_selection_correction,
     )

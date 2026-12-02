@@ -253,9 +253,25 @@ def test_gt_covariance():
     lambda_obs_edges = np.array([20.0, 30.0, 60.0])
     radius_edges = np.geomspace(0.3, 10.0, 6)
     z_size, lambda_size, radius_size = 2, 2, 5
+    # lens sample, as computed in ClusterWeakLensing._get_profile
+    window_redshift_lambda_obs = (
+        cluster_statistics_modeling.window_redshift_richness_observed(
+            z_obs_edges, lambda_obs_edges
+        )
+    )
+    number_density = cluster_statistics_modeling.integrate_probe_function_in_mass(
+        np.ones((1, 1)), window_redshift_lambda_obs
+    )
+    lens_sample = dict(
+        window_redshift_lambda_obs=window_redshift_lambda_obs,
+        number_density=number_density,
+        cluster_counts=cluster_statistics_modeling.integrate_probe_function_in_redshift(
+            number_density
+        ),
+    )
 
     cov, terms = cluster_wl_cov.get_gt_covariance(
-        z_obs_edges, lambda_obs_edges, radius_edges, return_terms=True
+        z_obs_edges, lambda_obs_edges, radius_edges, **lens_sample, return_terms=True
     )
 
     print("    shape and symmetries")
@@ -273,7 +289,7 @@ def test_gt_covariance():
 
     print("    auto richness blocks")
     cov_auto = cluster_wl_cov.get_gt_covariance(
-        z_obs_edges, lambda_obs_edges, radius_edges, cross_richness=False
+        z_obs_edges, lambda_obs_edges, radius_edges, **lens_sample, cross_richness=False
     )
     for ind_lambda in range(lambda_size):
         assert_allclose(
@@ -291,11 +307,17 @@ def test_gt_covariance():
             z_obs_edges,
             lambda_obs_edges,
             radius_edges,
+            **lens_sample,
             covariance_settings=dict(n_eff=15.0, sigma_e=0.3),
         ),
         cov,
         rtol=1e-12,
     )
+    # lens sample computed with different bins
+    with assert_raises(ValueError):
+        cluster_wl_cov.get_gt_covariance(
+            z_obs_edges[:-1], lambda_obs_edges, radius_edges, **lens_sample
+        )
     print("    get_gt with return_covariance")
     # the covariance settings are passed to ClusterWeakLensingCovariance
     cluster_wl_settings = ClusterWeakLensing(
@@ -321,13 +343,48 @@ def test_gt_covariance():
         covariance_settings=dict(n_eff=15.0, sigma_e=0.4),
     ).get_gt(z_obs_edges, lambda_obs_edges, radius_edges, return_covariance=True)
     assert np.all(np.diagonal(cov_noisy[0, 0, 0, 0]) > np.diagonal(cov[0, 0, 0, 0]))
+    print("    optical selection bias")
+    # reference values of Ingrao et al. 2026 (R0, A, alpha, beta, gamma)
+    opt_sel_bias_params = (1.2, 0.2, 4.0, -0.3, 1.6)
+    opt_sel_corr = cluster_wl.optical_selection_bias_correction(
+        0.5 * (radius_edges[:-1] + radius_edges[1:]), *opt_sel_bias_params
+    )
+    cov_corr, terms_corr = cluster_wl_cov.get_gt_covariance(
+        z_obs_edges,
+        lambda_obs_edges,
+        radius_edges,
+        **lens_sample,
+        optical_selection_correction=opt_sel_corr,
+        return_terms=True,
+    )
+    # only the intrinsic term depends on the cluster profile
+    for name in ("shape", "lss"):
+        assert_allclose(terms_corr[name], terms[name], rtol=1e-12)
+    assert_allclose(
+        terms_corr["intr"],
+        terms["intr"] * opt_sel_corr[:, np.newaxis] * opt_sel_corr[np.newaxis, :],
+        rtol=1e-12,
+    )
+    _, cov_from_gt_corr = cluster_wl_settings.get_gt(
+        z_obs_edges,
+        lambda_obs_edges,
+        radius_edges,
+        opt_sel_bias_params=opt_sel_bias_params,
+        return_covariance=True,
+    )
+    assert_allclose(cov_from_gt_corr, cov_corr, rtol=1e-12)
+    # covariance implemented only for the reduced shear
+    with assert_raises(ValueError):
+        cluster_wl._get_profile(
+            z_obs_edges, lambda_obs_edges, radius_edges, return_covariance=True
+        )
 
     print("    source samples")
-    # in the first z_obs bin the clusters at z_true < 0.38 have a different
-    # source sample than the bin center
+    # in the first z_obs bin, the clusters with z_true + Delta_z below the lower edge
+    # of the tomographic bin selected at the bin center have a different source sample
     cov_center = ClusterWeakLensingCovariance(
         cluster_wl, n_eff=15.0, sigma_e=0.3, source_selection="z_obs_center"
-    ).get_gt_covariance(z_obs_edges, lambda_obs_edges, radius_edges)
+    ).get_gt_covariance(z_obs_edges, lambda_obs_edges, radius_edges, **lens_sample)
     assert np.abs(cov_center[0, 0] / cov[0, 0] - 1.0).max() > 1.0e-2
     # same source sample for all the clusters: the options coincide
     single_sample_profile = NFWHaloProfile(halo_model_properties, two_halo="None")
@@ -347,7 +404,7 @@ def test_gt_covariance():
             n_eff=np.array([20.0, 15.0]),
             sigma_e=0.3,
             source_selection=source_selection,
-        ).get_gt_covariance(z_obs_edges, lambda_obs_edges, radius_edges)
+        ).get_gt_covariance(z_obs_edges, lambda_obs_edges, radius_edges, **lens_sample)
         for source_selection in ("z_true", "z_obs_center")
     }
     assert_allclose(cov_single["z_obs_center"], cov_single["z_true"], rtol=1e-10)
