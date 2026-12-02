@@ -2,6 +2,7 @@
 
 import numpy as np
 from numpy.testing import assert_allclose, assert_equal, assert_raises
+from scipy.integrate import simpson
 from scipy.stats import rayleigh
 
 from cloelib.cosmology.camb_cosmology import CAMBBackground, CAMBLinearPerturbations
@@ -313,6 +314,25 @@ def test_source_redshift_distribution():
         reference = profile_class(halo_model_properties)
         reference.set_source_redshift_distribution(**_NZ_KWARGS, zs_max=2.0)
         assert np.all(profile.sigma_crit_inv_eff(z) != reference.sigma_crit_inv_eff(z))
+        # second moment of the inverse critical surface density, for the reduced
+        # shear: direct integration, and <Sigma_crit^-2> >= <Sigma_crit^-1>^2
+        sig_crit_inv_2 = profile.sigma_crit_inv_eff(z, power=2)
+        for ind, z_cl in enumerate(z):
+            idx_tomo_bin = profile.get_tomo_bin_index(z_cl)
+            z_s = np.linspace(z_cl, profile.zs_max, profile.z_grid_size)
+            z_s[-1] = profile.zs_max - 1.0e-5
+            with np.errstate(divide="ignore", invalid="ignore"):
+                integrand = (
+                    profile.n_zs(z_s, idx_tomo_bin)
+                    / profile.sigma_crit(np.array([z_cl]), z_s)[0] ** 2
+                )
+            assert_allclose(
+                sig_crit_inv_2[ind],
+                profile.n_zs_norM(idx_tomo_bin)
+                * simpson(np.nan_to_num(integrand, nan=0.0, posinf=0.0), x=z_s),
+                rtol=1e-12,
+            )
+        assert np.all(sig_crit_inv_2 >= profile.sigma_crit_inv_eff(z) ** 2)
         # Delta_z and z_grid_size
         wide = profile_class(halo_model_properties)
         wide.set_source_redshift_distribution(

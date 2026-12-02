@@ -265,16 +265,16 @@ class HaloProfileBase:
             self.sigma_nz[idx_tomo_bin],
         )
 
-    def sigma_crit_inv_eff(self, z):
+    def sigma_crit_inv_eff(self, z, power=1):
         r"""
         Effective inverse critical surface mass density.
 
         Computes the effective inverse critical surface mass density at
-        the true cluster redshift:
+        the true cluster redshift, or its moment of order ``power``:
 
         ..math:
-            \langle \Sigma_{\rm crit}^{-1} \rangle(z) =
-            \frac{\int_{z}^{z_{\rm s,max}} dz_s\, n_t(z_s)\, \Sigma_{\rm crit}^{-1}(z, z_s)}
+            \langle \Sigma_{\rm crit}^{-p} \rangle(z) =
+            \frac{\int_{z}^{z_{\rm s,max}} dz_s\, n_t(z_s)\, \Sigma_{\rm crit}^{-p}(z, z_s)}
             {\int_{0}^{z_{\rm s,max}} dz_s\, n_t(z_s)}
 
         where n_t is the redshift distribution of the sources in the tomographic
@@ -287,11 +287,15 @@ class HaloProfileBase:
         ----------
         z: np.ndarray
             True cluster redshift.
+        power: int, optional
+            Order p of the moment of the inverse critical surface mass density:
+            1 (default) for the tangential shear, 2 for the reduced shear.
 
         Returns
         -------
         m_sigma_crit_m1: np.ndarray
-            Effective inverse critical surface mass density (units : pc^2 / Msun / h)
+            Effective inverse critical surface mass density, or its moment of order
+            ``power`` (units : (pc^2 / Msun / h)^power)
         """
         self._check_source_redshift_distribution()
         z = np.asarray(z)
@@ -312,12 +316,13 @@ class HaloProfileBase:
             z_s[:, -1] = self.zs_max - 1.0e-5
             with np.errstate(divide="ignore", invalid="ignore"):
                 # zero lensing for sources at the cluster redshift
-                sig_crit_m1 = self.n_zs(z_s, idx_tomo_bin) / self.sigma_crit(
-                    z[clusters], z_s
+                sig_crit_m1 = (
+                    self.n_zs(z_s, idx_tomo_bin)
+                    / self.sigma_crit(z[clusters], z_s) ** power
                 )
             sig_crit_inv_eff[clusters] = self.n_zs_norM(idx_tomo_bin) * simpson(
                 np.nan_to_num(sig_crit_m1, nan=0.0, posinf=0.0), x=z_s
-            )  # pc^2 / Msun / h
+            )  # (pc^2 / Msun / h)^power
         return sig_crit_inv_eff
 
     def surface_mass_density_args(self, R, z, M, radius_units="Mpc/h"):

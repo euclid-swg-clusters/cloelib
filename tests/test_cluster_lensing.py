@@ -139,6 +139,74 @@ def test_lensing_miscentering():
         rtol=1e-10,
     )
 
+    print("    reduced shear")
+    gt_lin = cluster_wl.get_gt(
+        *args, miscentering_params=(0.7, sigma_off), reduced_shear=False
+    )
+    ratio = (0.7 * gt_cen + 0.3 * gt_off) / gt_lin
+    # g_t = gamma_t / (1 - kappa) > gamma_t, with kappa decreasing with radius
+    assert np.all(ratio > 1.0) and np.all(ratio < 1.5)
+    assert np.all(np.diff(ratio, axis=-1) < 0.0)
+    # with <Sigma_crit^-2> = 0 the reduced shear is the tangential shear
+    csm = cluster_wl.cluster_statitstics_modeling
+    ztrue = csm.tabulated_integrands["ztrue"]
+    sig_crit_inv = np.tile(cluster_wl.profile.sigma_crit_inv_eff(ztrue), (2, 1))
+    assert_allclose(
+        cluster_wl._get_profile(
+            *args,
+            sig_crit_inv,
+            miscentering_params=(0.7, sigma_off),
+            effective_inverse_critical_surface_mass_density_2=np.zeros_like(
+                sig_crit_inv
+            ),
+        ),
+        gt_lin,
+        rtol=1e-10,
+    )
+    # the reduced shear requires <Sigma_crit^-1> too
+    with assert_raises(ValueError):
+        cluster_wl._get_profile(
+            *args,
+            effective_inverse_critical_surface_mass_density_2=np.zeros_like(
+                sig_crit_inv
+            ),
+        )
+    # reduced shear of each halo, integrated over the selection function
+    profile_args = (
+        0.5 * (radius_edges[:-1] + radius_edges[1:]),
+        ztrue,
+        csm.tabulated_integrands["M"],
+        4.0,
+    )
+    halo_bias = csm.tabulated_integrands["bias(ztrue,M)"]
+    s1 = cluster_wl.profile.sigma_crit_inv_eff(ztrue)[:, np.newaxis, np.newaxis]
+    s2 = cluster_wl.profile.sigma_crit_inv_eff(ztrue, power=2)[
+        :, np.newaxis, np.newaxis
+    ]
+    g_halo = (
+        s1
+        * cluster_wl.profile.excess_surface_mass_density(
+            *profile_args, halo_bias=halo_bias
+        )
+        / (
+            1.0
+            - np.divide(s2, s1, out=np.zeros_like(s1), where=s1 > 0.0)
+            * cluster_wl.profile.surface_mass_density(*profile_args, halo_bias=halo_bias)
+        )
+    )
+    window = csm.window_redshift_richness_observed(z_obs_edges, lambda_obs_edges)
+    counts = csm.integrate_probe_function_in_redshift(
+        csm.integrate_probe_function_in_mass(np.ones((1, 1)), window)
+    )
+    assert_allclose(
+        gt_cen,
+        csm.integrate_probe_function_in_redshift(
+            csm.integrate_probe_function_in_mass(g_halo, window[..., np.newaxis])
+        )
+        / counts[..., np.newaxis],
+        rtol=1e-10,
+    )
+
     print("    invalid inputs")
     # fractions outside [0, 1] or not summing to 1
     for miscentering_params in (

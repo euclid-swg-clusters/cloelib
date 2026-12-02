@@ -102,8 +102,9 @@ class ClusterWeakLensing:
         return_covariance=False,
         optical_selection_correction=None,
         miscentering_params=None,
+        effective_inverse_critical_surface_mass_density_2=None,
     ):
-        """Compute weak lensing profile, it can be excess surface density or reduced shear.
+        r"""Compute weak lensing profile, it can be excess surface density or reduced shear.
 
         Parameters
         ----------
@@ -135,6 +136,20 @@ class ClusterWeakLensing:
             with fractions summing to 1, where ``sigma_off_i = None`` is a
             centered population. Each population includes the 2-halo term if its
             profile does.
+        effective_inverse_critical_surface_mass_density_2 : numpy.array, None
+            The effective inverse of the squared critical surface density
+            <Sigma_crit^-2>, with the same shape as
+            ``effective_inverse_critical_surface_mass_density``. If provided, the
+            reduced shear of each halo is computed as (Seitz & Schneider 1997)
+
+            .. math::
+                g_t = \frac{\langle\Sigma_{\rm cr}^{-1}\rangle\Delta\Sigma}
+                {1 - \langle\Sigma_{\rm cr}^{-2}\rangle /
+                \langle\Sigma_{\rm cr}^{-1}\rangle\,\Sigma}
+
+            separately for each population of clusters, before the integration
+            in mass and redshift. Otherwise, the tangential shear (weak-shear
+            limit) is returned.
 
         Returns
         -------
@@ -146,6 +161,11 @@ class ClusterWeakLensing:
             (z_obs, z_obs, lambda_obs, lambda_obs, radius, radius).
             Returned only when `return_covariance` is true.
         """
+        reduced_shear = effective_inverse_critical_surface_mass_density_2 is not None
+        if reduced_shear and effective_inverse_critical_surface_mass_density is None:
+            raise ValueError(
+                "The reduced shear requires both <Sigma_crit^-1> and <Sigma_crit^-2>."
+            )
         if (
             return_covariance
             and effective_inverse_critical_surface_mass_density is None
@@ -200,40 +220,86 @@ class ClusterWeakLensing:
                 if fraction > 0.0
             ]
 
-        # excess surface mass density at the center of the radial bins, weighted
-        # sum of the populations : (ztrue, M, radius)
+        # excess surface mass density at the center of the radial bins (and surface
+        # mass density for the reduced shear) of each population : (ztrue, M, radius)
         # the halo bias is used only if the profile includes the 2-halo term
-        excess_surface_mass_density = sum(
-            fraction
-            * profile.excess_surface_mass_density(
-                0.5 * (radius_edges[:-1] + radius_edges[1:]),
-                self.cluster_statitstics_modeling.tabulated_integrands["ztrue"],
-                self.cluster_statitstics_modeling.tabulated_integrands["M"],
-                self.halo_concentration,
-                *extra,
-                halo_bias=self.cluster_statitstics_modeling.tabulated_integrands[
-                    "bias(ztrue,M)"
-                ],
+        profile_args = (
+            0.5 * (radius_edges[:-1] + radius_edges[1:]),
+            self.cluster_statitstics_modeling.tabulated_integrands["ztrue"],
+            self.cluster_statitstics_modeling.tabulated_integrands["M"],
+            self.halo_concentration,
+        )
+        halo_bias = self.cluster_statitstics_modeling.tabulated_integrands[
+            "bias(ztrue,M)"
+        ]
+        population_profiles = [
+            (
+                fraction,
+                profile.excess_surface_mass_density(
+                    *profile_args, *extra, halo_bias=halo_bias
+                ),
+                profile.surface_mass_density(*profile_args, *extra, halo_bias=halo_bias)
+                if reduced_shear
+                else None,
             )
             for fraction, profile, extra in populations
-        )
-        # excess surface mass density in a richness bin, integrated on mass w HMF
-        # Dimension: (z_obs_bin, lambda_obs_bin, ztrue, radius)
-        excess_surface_density_in_window_lambda_obs_mass_integrated = (
-            self.cluster_statitstics_modeling.integrate_probe_function_in_mass(
-                excess_surface_mass_density,
+        ]
+
+        if not reduced_shear:
+            # excess surface mass density in a richness bin, integrated on mass w HMF
+            # Dimension: (z_obs_bin, lambda_obs_bin, ztrue, radius)
+            excess_surface_density_in_window_lambda_obs_mass_integrated = self.cluster_statitstics_modeling.integrate_probe_function_in_mass(
+                sum(
+                    fraction * excess_surface_mass_density
+                    for fraction, excess_surface_mass_density, _ in population_profiles
+                ),
                 window_redshift_lambda_obs[:, :, :, :, np.newaxis],
             )
-        )
 
-        # redshift part
+            # redshift part
 
-        # Apply effective inverse critical surface mass density if provided
-        if effective_inverse_critical_surface_mass_density is not None:
-            excess_surface_density_in_window_lambda_obs_mass_integrated *= (
-                effective_inverse_critical_surface_mass_density[
-                    :, np.newaxis, :, np.newaxis
-                ]
+            # Apply effective inverse critical surface mass density if provided
+            if effective_inverse_critical_surface_mass_density is not None:
+                excess_surface_density_in_window_lambda_obs_mass_integrated *= (
+                    effective_inverse_critical_surface_mass_density[
+                        :, np.newaxis, :, np.newaxis
+                    ]
+                )
+        else:
+            # the reduced shear of each halo depends on the sources of the z_obs bin,
+            # so the mass integral is done for each z_obs bin
+            excess_surface_density_in_window_lambda_obs_mass_integrated = []
+            for ind_z in range(window_redshift_lambda_obs.shape[0]):
+                sig_crit_inv = effective_inverse_critical_surface_mass_density[ind_z]
+                # <Sigma_crit^-2>/<Sigma_crit^-1>, 0 where there are no sources
+                sig_crit_inv_ratio = np.divide(
+                    effective_inverse_critical_surface_mass_density_2[ind_z],
+                    sig_crit_inv,
+                    out=np.zeros_like(sig_crit_inv),
+                    where=sig_crit_inv > 0.0,
+                )[:, np.newaxis, np.newaxis]
+                # reduced shear, weighted sum of the populations : (ztrue, M, radius)
+                reduced_shear_profile = sum(
+                    fraction
+                    * sig_crit_inv[:, np.newaxis, np.newaxis]
+                    * excess_surface_mass_density
+                    / (1.0 - sig_crit_inv_ratio * surface_mass_density)
+                    for fraction, excess_surface_mass_density, surface_mass_density in (
+                        population_profiles
+                    )
+                )
+                excess_surface_density_in_window_lambda_obs_mass_integrated.append(
+                    self.cluster_statitstics_modeling.integrate_probe_function_in_mass(
+                        reduced_shear_profile,
+                        window_redshift_lambda_obs[
+                            ind_z : ind_z + 1, :, :, :, np.newaxis
+                        ],
+                    )
+                )
+            excess_surface_density_in_window_lambda_obs_mass_integrated = (
+                np.concatenate(
+                    excess_surface_density_in_window_lambda_obs_mass_integrated, axis=0
+                )
             )
 
         # output : (z_obs, lambda_obs, radius)
@@ -330,6 +396,7 @@ class ClusterWeakLensing:
         opt_sel_bias_params=None,
         return_covariance=False,
         miscentering_params=None,
+        reduced_shear=True,
     ):
         """Compute reduced shear profile.
 
@@ -359,11 +426,17 @@ class ClusterWeakLensing:
             ``(f_cen, sigma_off)``, or mixture of populations
             ``((f_1, sigma_off_1), ...)`` (see `_get_profile`). Requires a
             ``miscentered_profile``. If None, all the clusters are centered.
+        reduced_shear : bool, optional
+            If true (default), returns the reduced shear g_t = gamma_t / (1 - kappa),
+            computed for each halo with the first two moments of the inverse
+            critical surface density over the sources (see `_get_profile`).
+            Otherwise, returns the tangential shear gamma_t (weak-shear limit).
+            The covariance is the one of gamma_t in both cases.
 
         Returns
         -------
         gt_mean_values : numpy.ndarray
-           Reduced shear in redshift, richness, and radial bins.
+           Reduced (or tangential) shear in redshift, richness, and radial bins.
         cov_gt : numpy.ndarray, optional
             Covariance of the reduced shear, diagonal in redshift bins, with shape
             (z_obs, z_obs, lambda_obs, lambda_obs, radius, radius). With
@@ -388,6 +461,18 @@ class ClusterWeakLensing:
             ),
             (z_obs_edges_size, 1),
         )
+        # <Sigma_crit^-2> for the reduced shear : (z_obs, ztrue)
+        effective_inverse_critical_surface_mass_density_2 = (
+            np.tile(
+                self.profile.sigma_crit_inv_eff(
+                    self.cluster_statitstics_modeling.tabulated_integrands["ztrue"],
+                    power=2,
+                ),
+                (z_obs_edges_size, 1),
+            )
+            if reduced_shear
+            else None
+        )
 
         # output : (z_obs, lambda_obs, radius)
         opt_sel_corr = None
@@ -405,6 +490,9 @@ class ClusterWeakLensing:
             return_covariance=return_covariance,
             optical_selection_correction=opt_sel_corr,
             miscentering_params=miscentering_params,
+            effective_inverse_critical_surface_mass_density_2=(
+                effective_inverse_critical_surface_mass_density_2
+            ),
         )
         if opt_sel_corr is None:
             opt_sel_corr = 1.0
