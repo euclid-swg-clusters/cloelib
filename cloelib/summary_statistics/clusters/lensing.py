@@ -104,10 +104,10 @@ class ClusterWeakLensing:
             by `get_gt_covariance` with `covariance_settings`. Implemented only
             for the reduced shear. Default: False.
         optical_selection_correction : numpy.ndarray, None
-            Optical selection bias correction of the reduced shear, with shape
-            broadcastable to (z_obs, lambda_obs, radius), used only in the
-            covariance (see `get_gt_covariance`). It is not applied to the
-            returned profile.
+            Multiplicative optical selection bias correction of the profile,
+            with shape broadcastable to (z_obs, lambda_obs, radius). If not
+            None, it is applied to the returned profile and to the intrinsic
+            term of the covariance (see `get_gt_covariance`).
 
         Returns
         -------
@@ -190,6 +190,10 @@ class ClusterWeakLensing:
                 excess_surface_density_in_window_lambda_obs_mass_integrated,
             )
         ) / cluster_counts[:, :, np.newaxis]
+        if optical_selection_correction is not None:
+            wl_profile_mean_values = (
+                wl_profile_mean_values * optical_selection_correction
+            )
         if not return_covariance:
             return wl_profile_mean_values
 
@@ -206,7 +210,9 @@ class ClusterWeakLensing:
         )
         return wl_profile_mean_values, cov_gt
 
-    def get_DeltaSigma(self, z_obs_edges, lambda_obs_edges, radius_edges):
+    def get_DeltaSigma(
+        self, z_obs_edges, lambda_obs_edges, radius_edges, return_covariance=False
+    ):
         """Compute excess surface density profile.
 
         Parameters
@@ -217,12 +223,20 @@ class ClusterWeakLensing:
             Edges of richness bins for the integration.
         radius_edges : numpy.ndarray
             Edges of radial bins for the profile, computed at the center of the bins.
+        return_covariance : bool, optional
+            Present for consistency with `get_gt`. The covariance is
+            implemented only for the reduced shear, so True raises a
+            NotImplementedError. Default: False.
 
         Returns
         -------
         deltasigma_mean_values : numpy.ndarray
             Excess surface density in redshift, richness, and radial bins.
         """
+        if return_covariance:
+            raise NotImplementedError(
+                "The covariance is implemented only for the reduced shear (get_gt)."
+            )
         # output : (z_obs, lambda_obs, radius)
         return self._get_profile(
             z_obs_edges,
@@ -292,7 +306,6 @@ class ClusterWeakLensing:
             (z_obs_edges_size, 1),
         )
 
-        # output : (z_obs, lambda_obs, radius)
         opt_sel_corr = None
         if opt_sel_bias_params is not None:
             # correction at the center of the radial bins : (z_obs, lambda_obs, radius)
@@ -300,7 +313,8 @@ class ClusterWeakLensing:
                 0.5 * (radius_edges[:-1] + radius_edges[1:]),
                 *(np.asarray(par)[..., np.newaxis] for par in opt_sel_bias_params),
             )
-        profile = self._get_profile(
+        # output : (z_obs, lambda_obs, radius), and covariance if requested
+        return self._get_profile(
             z_obs_edges,
             lambda_obs_edges,
             radius_edges,
@@ -308,13 +322,6 @@ class ClusterWeakLensing:
             return_covariance=return_covariance,
             optical_selection_correction=opt_sel_corr,
         )
-        if opt_sel_corr is None:
-            opt_sel_corr = 1.0
-        if not return_covariance:
-            return profile * opt_sel_corr
-
-        gt_mean_values, cov_gt = profile
-        return gt_mean_values * opt_sel_corr, cov_gt
 
     @staticmethod
     def optical_selection_bias_correction(R, R0, A, alpha, beta, gamma):
