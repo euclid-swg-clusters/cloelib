@@ -1,7 +1,7 @@
 # import jax.numpy as np
 
 import numpy as np
-from numpy.testing import assert_allclose
+from numpy.testing import assert_allclose, assert_equal, assert_raises
 
 from cloelib.cosmology.camb_cosmology import CAMBBackground, CAMBLinearPerturbations
 from cloelib.observables.halos.halo_abundance import CastroHaloAbundance
@@ -9,8 +9,23 @@ from cloelib.observables.halos.halo_profile import BMOHaloProfile, NFWHaloProfil
 from cloelib.observables.halos.halo_model_properties import HaloModelProperties
 from cloelib.observables.halos.halo_profile import EmulatorMiscenteredHaloProfile
 
+# Source redshift distribution: skew-normal parameters and lower edges of the
+# tomographic bins, placeholder values provided by OU-SHE
+_NZ_KWARGS = dict(
+    mean_nz=np.array(
+        [0.18739829, 0.33775482, 0.50338379, 0.66827123, 0.86322198, 1.30780699]
+    ),
+    sigma_nz=np.array(
+        [0.85102341, 0.77623404, 0.74479123, 0.79814509, 0.85482975, 0.77782535]
+    ),
+    alpha_nz=np.array(
+        [7.4511585, 3.12760121, 3.24293517, 6.36498593, 4.32074969, 1.50975262]
+    ),
+    z_min_tomo_bin=np.array([0.2398, 0.3117, 0.4304, 0.6960, 0.8876, 1.1267]),
+)
 
-def _get_halo_model_properties():
+
+def _get_halo_model_properties(**kwargs):
     # Cosmology parameters
     print("# Cosmology parameters")
     _H0 = 67.7
@@ -34,7 +49,7 @@ def _get_halo_model_properties():
     background = CAMBBackground(**_cosmo_pars)
     perturbations = CAMBLinearPerturbations(background, np.linspace(0.0, 2.0, 100))
 
-    return HaloModelProperties(perturbations)
+    return HaloModelProperties(perturbations, **kwargs)
 
 
 def _get_castro():
@@ -46,10 +61,6 @@ def test_array_shapes():
     print("# Profiles ")
     _prof_kwargs = dict(
         two_halo="None",
-        zs_max=2.0,
-        mean_nz=0.4,
-        sigma_nz=0.3,
-        alpha_nz=0.4,
     )
 
     profile_nfw = NFWHaloProfile(_get_halo_model_properties(), **_prof_kwargs)
@@ -91,7 +102,7 @@ def _test_profile(profile, reference_vals):
     M_test = np.array([5e14])
     c_test = 4.0
     z_sources_test = np.linspace(0.6, 1, 5)
-
+    mean_z_cl_test = np.linspace(0.2, 1.0, 4)
     castro = _get_castro()
     halo_bias = castro.bias(z_test, M_test)
 
@@ -100,10 +111,51 @@ def _test_profile(profile, reference_vals):
         profile.sigma_crit(z_test, z_sources_test)[0],
         **reference_vals["sigma_crit"],
     )
+    ind_tomo_bins = np.array(
+        [
+            profile.get_tomo_bin_index(mean_z_cl_test[i])
+            for i in range(mean_z_cl_test.size)
+        ]
+    )
     print("    n_zs_norM")
-    assert_allclose(profile.n_zs_norM(z_test), **reference_vals["n_zs_norM"])
+    n_zs_norMs = np.array([profile.n_zs_norM(i) for i in ind_tomo_bins])
+    assert_allclose(n_zs_norMs, **reference_vals["n_zs_norM"], atol=1.0e-5)
     print("    n_zs")
-    assert_allclose(profile.n_zs(z_test)[0][:5], **reference_vals["n_zs"])
+    nzs = np.array(
+        [
+            profile.n_zs(z_sources_test, ind_tomo_bins[i])
+            for i in range(mean_z_cl_test.size)
+        ]
+    )
+    assert_allclose(nzs, **reference_vals["n_zs"], atol=1.0e-5)
+    print("    sigma_crit_inv_eff")
+    # sources selected at the true redshift: tomographic bins 1, 3, 4, 5
+    z_true_test = np.linspace(0.2, 1.0, 4)
+    assert_equal(
+        [profile.get_tomo_bin_index(z_true) for z_true in z_true_test], [1, 3, 4, 5]
+    )
+    assert_allclose(
+        profile.sigma_crit_inv_eff(z_true_test),
+        **reference_vals["sigma_crit_inv_eff"],
+    )
+    # larger signal for the clusters just above an edge - Delta_z (one bin less,
+    # the sources in front of the cluster are removed); above the last one there
+    # are no sources (tested below)
+    for z_edge in profile.z_min_tomo_bin[:-1] - 0.05:
+        below, above = profile.sigma_crit_inv_eff(
+            np.array([z_edge - 1e-6, z_edge + 1e-6])
+        )
+        assert above > below > 0.0
+    print("    sigma_crit_inv_eff without sources behind the cluster")
+    # no tomographic bin with lower edge above z + Delta_z, or z >= zs_max: zero
+    assert profile.get_tomo_bin_index(profile.z_min_tomo_bin[-1]) is None
+    z_lens_edge = np.array(
+        [0.5, profile.z_min_tomo_bin[-1], profile.zs_max, profile.zs_max + 0.1]
+    )
+    sigma_crit_inv_eff = profile.sigma_crit_inv_eff(z_lens_edge)
+    assert np.all(np.isfinite(sigma_crit_inv_eff))
+    assert sigma_crit_inv_eff[0] > 0.0
+    assert_equal(sigma_crit_inv_eff[1:], 0.0)
     print("    surface_mass_density")
     assert_allclose(
         profile.surface_mass_density(R_test, z_test, M_test, c_test)[:, 0, 0],
@@ -145,12 +197,9 @@ def test_profiles():
     print("  NFW")
     _prof_kwargs = dict(
         two_halo="None",
-        zs_max=2.0,
-        mean_nz=0.4,
-        sigma_nz=0.3,
-        alpha_nz=0.4,
     )
     profile_nfw = NFWHaloProfile(_get_halo_model_properties(), **_prof_kwargs)
+    profile_nfw.set_source_redshift_distribution(**_NZ_KWARGS, zs_max=2.0)
     _reference_vals = {
         # All validation values have to be updated with extarnal values
         "sigma_crit": {
@@ -163,16 +212,24 @@ def test_profiles():
             ],
             "rtol": 1e-5,
         },
-        "n_zs_norM": {"desired": [1.04925, 1.156374, 1.424675, 2.067442], "rtol": 1e-5},
+        # external values (scipy.stats.skewnorm), tomographic bins 1, 3, 4, 5
+        "n_zs_norM": {
+            "desired": [1.04263605, 1.1052296, 1.22485153, 1.5682325],
+            "rtol": 1e-5,
+        },
         "n_zs": {
             "desired": [
-                3.445074e-01,
-                3.52638e-01,
-                3.6089e-01,
-                3.69262e-01,
-                3.77753e-01,
+                [0.8297683, 0.85528035, 0.8339634, 0.78143239, 0.71159758],
+                [0.29190245, 0.5992073, 0.84143889, 0.92745608, 0.9132132],
+                [0.08161356, 0.18759727, 0.34873944, 0.53502114, 0.69604213],
+                [0.05745887, 0.08999008, 0.1344094, 0.19160809, 0.26094458],
             ],
-            "rtol": 1e-3,
+            "rtol": 1e-5,
+        },
+        # external values: independent integration with the same cosmology and n(z)
+        "sigma_crit_inv_eff": {
+            "desired": [1.868098e-04, 2.474147e-04, 2.033727e-04, 1.513822e-04],
+            "rtol": 1e-4,
         },
         "surface_mass_density": {
             "desired": [57.782346, 60.278322, 62.62685, 64.791899],
@@ -211,13 +268,80 @@ def test_profiles():
     _prof_kwargs = dict(
         two_halo="None",
         trunc_fact=3.0,
-        zs_max=2.0,
-        mean_nz=0.4,
-        sigma_nz=0.3,
-        alpha_nz=0.4,
     )
     profile_bmo = BMOHaloProfile(_get_halo_model_properties(), **_prof_kwargs)
+    profile_bmo.set_source_redshift_distribution(**_NZ_KWARGS, zs_max=2.0)
     _test_profile(profile_bmo, _reference_vals)
+
+
+def test_source_redshift_distribution():
+    print("# Source redshift distribution")
+    halo_model_properties = _get_halo_model_properties()
+    nz_kwargs = dict(
+        mean_nz=np.array([0.3, 0.6]),
+        sigma_nz=np.array([0.5, 0.7]),
+        alpha_nz=np.array([2.0, 3.0]),
+        z_min_tomo_bin=np.array([0.5, 0.9]),
+    )
+    z = np.array([0.3, 0.5])
+
+    for profile_class in (
+        NFWHaloProfile,
+        BMOHaloProfile,
+        EmulatorMiscenteredHaloProfile,
+    ):
+        print(f"  {profile_class.__name__}")
+        profile = profile_class(halo_model_properties)
+        # without the source redshift distribution: no lensing efficiency
+        for method, args in (
+            (profile.sigma_crit_inv_eff, (z,)),
+            (profile.get_tomo_bin_index, (0.4,)),
+            (profile.n_zs, (z, 0)),
+            (profile.n_zs_norM, (0,)),
+        ):
+            with assert_raises(ValueError):
+                method(*args)
+        # default zs_max (3) beyond the tabulated distances (z < 2)
+        with assert_raises(ValueError):
+            profile.set_source_redshift_distribution(**nz_kwargs)
+        # the parameters are set in the parent class, that uses them
+        profile.set_source_redshift_distribution(**nz_kwargs, zs_max=2.0)
+        for name, value in nz_kwargs.items():
+            assert_equal(getattr(profile, name), value)
+        assert (profile.zs_max, profile.Delta_z, profile.z_grid_size) == (2.0, 0.05, 50)
+        assert profile.get_tomo_bin_index(0.4) == 0
+        assert profile.get_tomo_bin_index(0.6) == 1
+        # different source samples: different lensing efficiency
+        reference = profile_class(halo_model_properties)
+        reference.set_source_redshift_distribution(**_NZ_KWARGS, zs_max=2.0)
+        assert np.all(profile.sigma_crit_inv_eff(z) != reference.sigma_crit_inv_eff(z))
+        # Delta_z and z_grid_size
+        wide = profile_class(halo_model_properties)
+        wide.set_source_redshift_distribution(
+            zs_max=2.0, Delta_z=0.15, z_grid_size=200, **nz_kwargs
+        )
+        assert wide.get_tomo_bin_index(0.4) == 1
+        # same source samples for z, finer quadrature
+        assert_allclose(
+            wide.sigma_crit_inv_eff(z), profile.sigma_crit_inv_eff(z), rtol=1e-3
+        )
+        # inconsistent number of tomographic bins
+        with assert_raises(ValueError):
+            profile.set_source_redshift_distribution(
+                **{**nz_kwargs, "z_min_tomo_bin": np.array([0.5])}, zs_max=2.0
+            )
+
+    # default zs_max, with distances tabulated up to z = 3
+    profile = NFWHaloProfile(
+        HaloModelProperties(
+            halo_model_properties.perturbations,
+            interpolate_pk=False,
+            z=np.linspace(1.0e-5, 3.0, 100),
+        )
+    )
+    profile.set_source_redshift_distribution(**nz_kwargs)
+    assert profile.zs_max == 3.0
+    assert np.all(profile.sigma_crit_inv_eff(z) > 0.0)
 
 
 def _test_misc_profile(profile, reference_vals):
@@ -406,14 +530,146 @@ def test_misc_profile():
         },
     }
 
-    _prof_kwargs = dict(
-        zs_max=2.0,
-        mean_nz=0.4,
-        sigma_nz=0.3,
-        alpha_nz=0.4,
-    )
-    profile_misc = EmulatorMiscenteredHaloProfile(
-        _get_halo_model_properties(), **_prof_kwargs
-    )
+    profile_misc = EmulatorMiscenteredHaloProfile(_get_halo_model_properties())
     profile_misc.set_weights()
     _test_misc_profile(profile_misc, _reference_vals)
+
+
+def test_misc_profile_2h():
+    # Miscentered profile (emulator) with miscentered 2-halo term
+    print("# EmulatorMiscenteredHaloProfile with 2-halo term")
+
+    R_test = np.array([0.1, 0.3, 1.0, 3.0])  # Mpc/h, below and above sigma_off
+    z_test = np.linspace(0.01, 0.5, 4)
+    M_test = np.array([5e14])
+    c_test = 4.0
+    sigma_off_test = 0.2  # Mpc/h
+    halo_bias = _get_castro().bias(z_test, M_test)
+
+    # k up to 100 h/Mpc: the default k range (k < 10 h/Mpc) is not enough to
+    # converge the 2-halo excess surface density at R < 1 Mpc/h
+    profile = EmulatorMiscenteredHaloProfile(
+        _get_halo_model_properties(k=np.geomspace(1e-4, 100.0, 1000)),
+        two_halo="None",
+    )
+    profile.set_weights()
+
+    # Shape (z_test.size, R_test.size), units h * Msun / pc**2.
+    # The 2-halo terms are unbiased (divided by the halo bias). Their tolerance
+    # accounts for the accuracy of the k integration (quad_vec, epsrel=1e-1).
+    # The 1-halo tolerance accounts for the ~0.1% difference between the virial
+    # overdensity used here and the flat LCDM one used to generate the reference values.
+    _reference_vals = {
+        "surface_mass_density_1h": {
+            "desired": [
+                [431.653054, 295.611906, 52.419616, 3.554117],
+                [479.717595, 325.194688, 53.507305, 3.148945],
+                [531.988558, 353.716848, 53.874628, 2.753409],
+                [582.963035, 381.765723, 54.095692, 2.390876],
+            ],
+            "rtol": 3e-3,
+        },
+        "excess_surface_mass_density_1h": {
+            "desired": [
+                [12.205999, 71.193244, 83.252068, 22.898200],
+                [14.048267, 81.693802, 92.114262, 24.005986],
+                [16.073981, 93.118577, 100.776741, 24.936328],
+                [18.144897, 104.940648, 109.466341, 25.723668],
+            ],
+            "rtol": 3e-3,
+        },
+        "surface_mass_density_2h_off": {
+            "desired": [
+                [4.003221, 3.847079, 3.085107, 2.021469],
+                [4.469531, 4.277211, 3.358121, 2.117295],
+                [4.805877, 4.580837, 3.525509, 2.143991],
+                [5.038332, 4.784210, 3.613157, 2.123500],
+            ],
+            "rtol": 3e-3,
+        },
+        "excess_surface_mass_density_2h_off": {
+            "desired": [
+                [0.174915, 0.209994, 0.353412, 0.484904],
+                [0.215827, 0.258248, 0.425028, 0.563453],
+                [0.253030, 0.301783, 0.486686, 0.625086],
+                [0.286278, 0.340393, 0.538682, 0.671786],
+            ],
+            "rtol": 3e-3,
+        },
+    }
+
+    Sigma_1h = profile.surface_mass_density(
+        R_test, z_test, M_test, c_test, sigma_off_test
+    )
+    DeltaSigma_1h = profile.excess_surface_mass_density(
+        R_test, z_test, M_test, c_test, sigma_off_test
+    )
+    Sigma_2h = profile.surface_mass_density_2h_off_semiapprox(
+        R_test, z_test, sigma_off_test
+    )
+    DeltaSigma_2h = profile.excess_surface_mass_density_2h_off_semiapprox(
+        R_test, z_test, sigma_off_test
+    )
+
+    # 2-halo inclusion
+    for two_halo in ("sum", "max"):
+        print("    two_halo = %s" % two_halo)
+        profile.two_halo = two_halo
+        combine = np.add if two_halo == "sum" else np.maximum
+
+        assert_allclose(
+            profile.surface_mass_density(
+                R_test, z_test, M_test, c_test, sigma_off_test, halo_bias=halo_bias
+            ),
+            combine(Sigma_1h, Sigma_2h[:, np.newaxis, :] * halo_bias[:, :, np.newaxis]),
+            rtol=1e-10,
+        )
+        assert_allclose(
+            profile.excess_surface_mass_density(
+                R_test, z_test, M_test, c_test, sigma_off_test, halo_bias=halo_bias
+            ),
+            combine(
+                DeltaSigma_1h,
+                DeltaSigma_2h[:, np.newaxis, :] * halo_bias[:, :, np.newaxis],
+            ),
+            rtol=1e-10,
+        )
+
+    # the 2-halo term needs the halo bias
+    assert_raises(
+        ValueError,
+        profile.surface_mass_density,
+        R_test,
+        z_test,
+        M_test,
+        c_test,
+        sigma_off_test,
+    )
+
+    # angular radii and several masses: profile shape (z, M, R)
+    M_two = np.array([2e14, 5e14])
+    R_arcmin = np.array([1.0, 3.0, 10.0])
+    for get_profile in (
+        profile.surface_mass_density,
+        profile.excess_surface_mass_density,
+    ):
+        assert get_profile(
+            R_arcmin,
+            z_test,
+            M_two,
+            c_test,
+            sigma_off_test,
+            halo_bias=_get_castro().bias(z_test, M_two),
+            radius_units="arcmin",
+        ).shape == (z_test.size, M_two.size, R_arcmin.size)
+
+    # Comparison with external values
+    _computed_vals = {
+        "surface_mass_density_1h": Sigma_1h[:, 0, :],
+        "excess_surface_mass_density_1h": DeltaSigma_1h[:, 0, :],
+        "surface_mass_density_2h_off": Sigma_2h,
+        "excess_surface_mass_density_2h_off": DeltaSigma_2h,
+    }
+    for key, vals in _reference_vals.items():
+        print("    %s" % key)
+        assert_allclose(_computed_vals[key], **vals)
