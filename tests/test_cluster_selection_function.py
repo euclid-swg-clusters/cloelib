@@ -12,7 +12,7 @@ from cloelib.observables.halos.halo_mass_observable import (
     ShiftedPoissonHaloMassObservable,
 )
 from cloelib.observables.halos.selection_function import (
-    GaussianSelectionFunction,
+    DESy1SelectionFunction,
     NumericalSelectionFunction,
     AnalyticSelectionFunction,
 )
@@ -46,7 +46,7 @@ def _get_test_gaussian_sf():
         sig_z_z=0.1,
         sig_z_lambda=0.1,
     )
-    return GaussianSelectionFunction(
+    return DESy1SelectionFunction(
         **_sel_pars,
         halo_mass_observable=LognormalPowerLawHaloMassObservable(
             **_lambda_true_dist_pars

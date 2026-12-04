@@ -9,7 +9,7 @@ from cloelib.observables.halos.halo_mass_observable import (
 )
 
 
-class GaussianSelectionFunction:
+class DESy1SelectionFunction:
     def __init__(
         self,
         halo_mass_observable: HaloMassObservable,
