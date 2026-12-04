@@ -313,6 +313,19 @@ def test_gt_covariance():
         cov,
         rtol=1e-12,
     )
+    assert_allclose(
+        get_gt_covariance(
+            cluster_wl,
+            z_obs_edges,
+            lambda_obs_edges,
+            radius_edges,
+            **lens_sample,
+            covariance_settings=dict(n_eff=15.0, sigma_e=0.3),
+            cross_richness=False,
+        ),
+        cov_auto,
+        rtol=1e-12,
+    )
     # lens sample computed with different bins
     with assert_raises(ValueError):
         cluster_wl_cov.get_gt_covariance(
@@ -365,7 +378,7 @@ def test_gt_covariance():
         terms["intr"] * opt_sel_corr[:, np.newaxis] * opt_sel_corr[np.newaxis, :],
         rtol=1e-12,
     )
-    _, cov_from_gt_corr = cluster_wl_settings.get_gt(
+    gt_corr, cov_from_gt_corr = cluster_wl_settings.get_gt(
         z_obs_edges,
         lambda_obs_edges,
         radius_edges,
@@ -373,13 +386,9 @@ def test_gt_covariance():
         return_covariance=True,
     )
     assert_allclose(cov_from_gt_corr, cov_corr, rtol=1e-12)
+    # the correction is applied to the profile too
+    assert_allclose(gt_corr, gt * opt_sel_corr, rtol=1e-12)
     # the offset shifts the correction at all radii
-    gt_corr = cluster_wl.get_gt(
-        z_obs_edges,
-        lambda_obs_edges,
-        radius_edges,
-        opt_sel_bias_params=opt_sel_bias_params,
-    )
     assert_allclose(
         cluster_wl.get_gt(
             z_obs_edges,
@@ -399,6 +408,10 @@ def test_gt_covariance():
             opt_sel_bias_params=opt_sel_bias_params[:5],
         )
     # covariance implemented only for the reduced shear
+    with assert_raises(NotImplementedError):
+        cluster_wl.get_DeltaSigma(
+            z_obs_edges, lambda_obs_edges, radius_edges, return_covariance=True
+        )
     with assert_raises(ValueError):
         cluster_wl._get_profile(
             z_obs_edges, lambda_obs_edges, radius_edges, return_covariance=True

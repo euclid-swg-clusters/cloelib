@@ -7,8 +7,6 @@ called by `get_gt_covariance`; the class can also be used directly, e.g. to
 get the individual terms of the covariance.
 """
 
-from typing import TYPE_CHECKING
-
 import numpy as np
 from scipy.integrate import simpson
 from scipy.special import eval_legendre, j0, j1, sici, spherical_jn
@@ -17,9 +15,6 @@ from cloelib.auxiliary import units
 from cloelib.auxiliary.halo_helpers import photoz_rsd_monopole_correction
 from cloelib.cosmology import derived_cosmology
 from cloelib.cosmology.cosmology import Perturbations
-
-if TYPE_CHECKING:
-    from cloelib.summary_statistics.clusters.lensing import ClusterWeakLensing
 
 
 def _Kl_coeff(area, ell_max):
@@ -503,7 +498,7 @@ def get_xi_covariance(
 class ClusterWeakLensingCovariance:
     def __init__(
         self,
-        cluster_weak_lensing: "ClusterWeakLensing",
+        cluster_weak_lensing,
         n_eff=15.0,
         sigma_e: float = 0.3,
         nonlinear_perturbations: Perturbations = None,
@@ -695,11 +690,11 @@ class ClusterWeakLensingCovariance:
         F_kappa = np.array(
             [
                 self.mean_matter_density
-                * self.profile.n_zs_norM(idx_tomo_bin)
+                * self.profile.n_zs_norM(ind_tomo_bin)
                 * simpson(
-                    self.profile.n_zs(z_s, idx_tomo_bin) * inv_sig_crit, x=z_s, axis=1
+                    self.profile.n_zs(z_s, ind_tomo_bin) * inv_sig_crit, x=z_s, axis=1
                 )
-                for idx_tomo_bin in range(n_tomo)
+                for ind_tomo_bin in range(n_tomo)
             ]
         )
         # gal/arcmin^2 -> gal/sr
@@ -729,8 +724,8 @@ class ClusterWeakLensingCovariance:
         else:
             z_bin = 0.5 * (z_obs_edges[:-1] + z_obs_edges[1:])
             z_sel = np.repeat(z_bin[:, np.newaxis], z_true.size, axis=1)
-        idx_tomo_bins = [self.profile.get_tomo_bin_index(z) for z in z_sel.flatten()]
-        return np.array([-1 if t is None else t for t in idx_tomo_bins]).reshape(
+        ind_tomo_bins = [self.profile.get_tomo_bin_index(z) for z in z_sel.flatten()]
+        return np.array([-1 if t is None else t for t in ind_tomo_bins]).reshape(
             z_sel.shape
         )
 
@@ -834,59 +829,6 @@ class ClusterWeakLensingCovariance:
     # angular power spectra
     # ------------------------
 
-    def _lens_sample(self, window_redshift_lambda_obs, number_density, cluster_counts):
-        r"""Lens sample quantities predicted from the halo mass function.
-
-        Parameters
-        ----------
-        window_redshift_lambda_obs : numpy.ndarray
-            P(lambda_obs_bin, z_obs_bin|M, ztrue), (z_obs, lambda_obs, ztrue, M).
-        number_density : numpy.ndarray
-            Integral of P(lambda_obs_bin, z_obs_bin|M, ztrue)*dn/dM over mass,
-            (z_obs, lambda_obs, ztrue).
-        cluster_counts : numpy.ndarray
-            Number counts in redshift and richness bins, (z_obs, lambda_obs).
-
-        Returns
-        -------
-        dict
-            Contains :
-
-                * window_redshift_lambda_obs (numpy.ndarray) : P(lambda_obs_bin, z_obs_bin|M, ztrue), (z_obs, lambda_obs, ztrue, M).
-                * cluster_counts (numpy.ndarray) : Number counts N, (z_obs, lambda_obs).
-                * dN_dz (numpy.ndarray) : Normalized true redshift distribution p(ztrue) = dN/dz / N, (z_obs, lambda_obs, ztrue).
-                * bias_dN_dz (numpy.ndarray) : b_eff(ztrue) * p(ztrue), (z_obs, lambda_obs, ztrue).
-                * z_eff (numpy.ndarray) : Mean true redshift, (z_obs, lambda_obs).
-        """
-        dv_dz = self.cluster_statitstics_modeling.tabulated_integrands["dv/dz(ztrue)"]
-
-        # bias weighted comoving number density : (z_obs, lambda_obs, ztrue)
-        bias_number_density = (
-            self.cluster_statitstics_modeling.integrate_probe_function_in_mass(
-                self.cluster_statitstics_modeling.tabulated_integrands["bias(ztrue,M)"],
-                window_redshift_lambda_obs,
-            )
-        )
-
-        _norm = np.divide(
-            dv_dz,
-            cluster_counts[:, :, np.newaxis],
-            out=np.zeros(number_density.shape),
-            where=cluster_counts[:, :, np.newaxis] != 0,
-        )
-        dN_dz = number_density * _norm
-        return {
-            "window_redshift_lambda_obs": window_redshift_lambda_obs,
-            "cluster_counts": cluster_counts,
-            "dN_dz": dN_dz,
-            "bias_dN_dz": bias_number_density * _norm,
-            "z_eff": simpson(
-                dN_dz * self.cluster_statitstics_modeling.tabulated_integrands["ztrue"],
-                x=self.cluster_statitstics_modeling.tabulated_integrands["ztrue"],
-                axis=2,
-            ),
-        }
-
     def _cl_hh(self, lens_sample, pk_lin_limber, factor):
         r"""Halo-halo angular power spectrum (Wu et al. 2019, Eq. 5), with
         :math:`P_{hh} = b_{\rm eff}^i b_{\rm eff}^j P_{\rm lin}`, multiplied by
@@ -899,7 +841,7 @@ class ClusterWeakLensingCovariance:
         Parameters
         ----------
         lens_sample : dict
-            Output of `_lens_sample`.
+            Lens sample, computed in `get_gt_covariance`.
         pk_lin_limber : numpy.ndarray
             Linear power spectrum at the Limber wavenumber, shape (ztrue, ell).
         factor : numpy.ndarray
@@ -949,7 +891,7 @@ class ClusterWeakLensingCovariance:
         Parameters
         ----------
         lens_sample : dict
-            Output of `_lens_sample`.
+            Lens sample, computed in `get_gt_covariance`.
         pk_lin_limber : numpy.ndarray
             Linear power spectrum at the Limber wavenumber, shape (ztrue, ell).
         F_kappa_ztrue : numpy.ndarray
@@ -1196,9 +1138,31 @@ class ClusterWeakLensingCovariance:
                 f"The lens sample has {cluster_counts.shape} (z_obs, lambda_obs) "
                 f"bins, expected {expected_shape}."
             )
-        lens_sample = self._lens_sample(
-            window_redshift_lambda_obs, number_density, cluster_counts
+        # bias weighted comoving number density : (z_obs, lambda_obs, ztrue)
+        bias_number_density = (
+            self.cluster_statitstics_modeling.integrate_probe_function_in_mass(
+                self.cluster_statitstics_modeling.tabulated_integrands["bias(ztrue,M)"],
+                window_redshift_lambda_obs,
+            )
         )
+        _norm = np.divide(
+            self.cluster_statitstics_modeling.tabulated_integrands["dv/dz(ztrue)"],
+            cluster_counts[:, :, np.newaxis],
+            out=np.zeros(number_density.shape),
+            where=cluster_counts[:, :, np.newaxis] != 0,
+        )
+        # normalized true redshift distribution p(ztrue) = dN/dz / N
+        dN_dz = number_density * _norm
+        # lens sample : P(lambda_obs_bin, z_obs_bin|M, ztrue) (z_obs, lambda_obs, ztrue, M),
+        # counts N (z_obs, lambda_obs), p(ztrue) and b_eff(ztrue) p(ztrue)
+        # (z_obs, lambda_obs, ztrue), mean true redshift (z_obs, lambda_obs)
+        lens_sample = {
+            "window_redshift_lambda_obs": window_redshift_lambda_obs,
+            "cluster_counts": cluster_counts,
+            "dN_dz": dN_dz,
+            "bias_dN_dz": bias_number_density * _norm,
+            "z_eff": simpson(dN_dz * z_true, x=z_true, axis=2),
+        }
         # lens surface density in sr^-1 : (z_obs, lambda_obs)
         n_lens = lens_sample["cluster_counts"] / self.survey_solid_angle
 
@@ -1369,6 +1333,7 @@ def get_gt_covariance(
     cluster_counts,
     optical_selection_correction=None,
     covariance_settings=None,
+    cross_richness=True,
     miscentering_params=None,
 ):
     """Computes the Gaussian covariance of the reduced shear profile
@@ -1402,6 +1367,10 @@ def get_gt_covariance(
         Keyword arguments of `ClusterWeakLensingCovariance` (e.g. n_eff,
         sigma_e, nonlinear_perturbations, source_selection). If None, its
         defaults are used.
+    cross_richness : bool
+        If True (default), computes also the covariance between different
+        richness bins in the same redshift bin, else only the auto richness
+        blocks.
     miscentering_params : tuple, None
         ``(f_cen, sigma_off)`` or ``((f_1, sigma_off_1), ...)``, applied to the
         intrinsic term (see `ClusterWeakLensingCovariance.get_gt_covariance`).
@@ -1424,5 +1393,6 @@ def get_gt_covariance(
         number_density,
         cluster_counts,
         optical_selection_correction=optical_selection_correction,
+        cross_richness=cross_richness,
         miscentering_params=miscentering_params,
     )

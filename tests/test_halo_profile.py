@@ -113,18 +113,21 @@ def _test_profile(profile, reference_vals):
         profile.sigma_crit(z_test, z_sources_test)[0],
         **reference_vals["sigma_crit"],
     )
-    idx = np.array(
+    ind_tomo_bins = np.array(
         [
             profile.get_tomo_bin_index(mean_z_cl_test[i])
             for i in range(mean_z_cl_test.size)
         ]
     )
     print("    n_zs_norM")
-    n_zs_norMs = np.array([profile.n_zs_norM(i) for i in idx])
+    n_zs_norMs = np.array([profile.n_zs_norM(i) for i in ind_tomo_bins])
     assert_allclose(n_zs_norMs, **reference_vals["n_zs_norM"], atol=1.0e-5)
     print("    n_zs")
     nzs = np.array(
-        [profile.n_zs(z_sources_test, idx[i]) for i in range(mean_z_cl_test.size)]
+        [
+            profile.n_zs(z_sources_test, ind_tomo_bins[i])
+            for i in range(mean_z_cl_test.size)
+        ]
     )
     assert_allclose(nzs, **reference_vals["n_zs"], atol=1.0e-5)
     print("    sigma_crit_inv_eff")
@@ -318,17 +321,17 @@ def test_source_redshift_distribution():
         # shear: direct integration, and <Sigma_crit^-2> >= <Sigma_crit^-1>^2
         sig_crit_inv_2 = profile.sigma_crit_inv_eff(z, power=2)
         for ind, z_cl in enumerate(z):
-            idx_tomo_bin = profile.get_tomo_bin_index(z_cl)
+            ind_tomo_bin = profile.get_tomo_bin_index(z_cl)
             z_s = np.linspace(z_cl, profile.zs_max, profile.z_grid_size)
             z_s[-1] = profile.zs_max - 1.0e-5
             with np.errstate(divide="ignore", invalid="ignore"):
                 integrand = (
-                    profile.n_zs(z_s, idx_tomo_bin)
+                    profile.n_zs(z_s, ind_tomo_bin)
                     / profile.sigma_crit(np.array([z_cl]), z_s)[0] ** 2
                 )
             assert_allclose(
                 sig_crit_inv_2[ind],
-                profile.n_zs_norM(idx_tomo_bin)
+                profile.n_zs_norM(ind_tomo_bin)
                 * simpson(np.nan_to_num(integrand, nan=0.0, posinf=0.0), x=z_s),
                 rtol=1e-12,
             )
