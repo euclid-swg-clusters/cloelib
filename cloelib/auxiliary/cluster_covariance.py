@@ -690,11 +690,11 @@ class ClusterWeakLensingCovariance:
         F_kappa = np.array(
             [
                 self.mean_matter_density
-                * self.profile.n_zs_norM(idx_tomo_bin)
+                * self.profile.n_zs_norM(ind_tomo_bin)
                 * simpson(
-                    self.profile.n_zs(z_s, idx_tomo_bin) * inv_sig_crit, x=z_s, axis=1
+                    self.profile.n_zs(z_s, ind_tomo_bin) * inv_sig_crit, x=z_s, axis=1
                 )
-                for idx_tomo_bin in range(n_tomo)
+                for ind_tomo_bin in range(n_tomo)
             ]
         )
         # gal/arcmin^2 -> gal/sr
@@ -724,8 +724,8 @@ class ClusterWeakLensingCovariance:
         else:
             z_bin = 0.5 * (z_obs_edges[:-1] + z_obs_edges[1:])
             z_sel = np.repeat(z_bin[:, np.newaxis], z_true.size, axis=1)
-        idx_tomo_bins = [self.profile.get_tomo_bin_index(z) for z in z_sel.flatten()]
-        return np.array([-1 if t is None else t for t in idx_tomo_bins]).reshape(
+        ind_tomo_bins = [self.profile.get_tomo_bin_index(z) for z in z_sel.flatten()]
+        return np.array([-1 if t is None else t for t in ind_tomo_bins]).reshape(
             z_sel.shape
         )
 

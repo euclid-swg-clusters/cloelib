@@ -111,18 +111,21 @@ def _test_profile(profile, reference_vals):
         profile.sigma_crit(z_test, z_sources_test)[0],
         **reference_vals["sigma_crit"],
     )
-    idx = np.array(
+    ind_tomo_bins = np.array(
         [
             profile.get_tomo_bin_index(mean_z_cl_test[i])
             for i in range(mean_z_cl_test.size)
         ]
     )
     print("    n_zs_norM")
-    n_zs_norMs = np.array([profile.n_zs_norM(i) for i in idx])
+    n_zs_norMs = np.array([profile.n_zs_norM(i) for i in ind_tomo_bins])
     assert_allclose(n_zs_norMs, **reference_vals["n_zs_norM"], atol=1.0e-5)
     print("    n_zs")
     nzs = np.array(
-        [profile.n_zs(z_sources_test, idx[i]) for i in range(mean_z_cl_test.size)]
+        [
+            profile.n_zs(z_sources_test, ind_tomo_bins[i])
+            for i in range(mean_z_cl_test.size)
+        ]
     )
     assert_allclose(nzs, **reference_vals["n_zs"], atol=1.0e-5)
     print("    sigma_crit_inv_eff")
