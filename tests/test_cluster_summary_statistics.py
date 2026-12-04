@@ -25,6 +25,21 @@ from cloelib.summary_statistics.clusters import (
     ClusterWeakLensing,
 )
 
+# Source redshift distribution: skew-normal parameters and lower edges of the
+# tomographic bins, placeholder values provided by OU-SHE
+_NZ_KWARGS = dict(
+    mean_nz=np.array(
+        [0.18739829, 0.33775482, 0.50338379, 0.66827123, 0.86322198, 1.30780699]
+    ),
+    sigma_nz=np.array(
+        [0.85102341, 0.77623404, 0.74479123, 0.79814509, 0.85482975, 0.77782535]
+    ),
+    alpha_nz=np.array(
+        [7.4511585, 3.12760121, 3.24293517, 6.36498593, 4.32074969, 1.50975262]
+    ),
+    z_min_tomo_bin=np.array([0.2398, 0.3117, 0.4304, 0.6960, 0.8876, 1.1267]),
+)
+
 
 def get_sf_gaussian(**sel_pars):
     sf_counts = GaussianSelectionFunction(
@@ -190,6 +205,7 @@ def get_observables(
     )
     halo_abundance = CastroHaloAbundance(halo_model_properties=halo_model_prop)
     halo_profile = NFWHaloProfile(halo_model_prop, two_halo="None")
+    halo_profile.set_source_redshift_distribution(**_NZ_KWARGS, zs_max=2.0)
     halo_clustering = TwoPoint3DHaloClustering(halo_model_prop, background_fid)
 
     # set a selection function per probe
@@ -319,12 +335,13 @@ def get_values(
     )
     print(f"nc + cov  :  {time.time() - t0:.4f} seconds")
     t0 = time.time()
-    gt_mean_values = cluster_wl_statistics.get_gt(
+    gt_mean_values, cov_gt = cluster_wl_statistics.get_gt(
         z_obs_edges=z_obs_profile_edges,
         lambda_obs_edges=lambda_obs_profile_edges,
         radius_edges=radius_profile_edges,
+        return_covariance=True,
     )
-    print(f"dsig      :  {time.time() - t0:.4f} seconds")
+    print(f"gt + cov  :  {time.time() - t0:.4f} seconds")
     t0 = time.time()
     cluster_clustering, cov_cluster_clustering = cluster_clustering_statistics.get_xi0(
         lambda_obs_edges=lambda_obs_clustering_edges,
@@ -339,6 +356,7 @@ def get_values(
         cluster_clustering,
         cov_cluster_counts,
         cov_cluster_clustering,
+        cov_gt,
     )
 
 
@@ -348,6 +366,7 @@ def print_rel_diff(
     cluster_clustering,
     cov_cluster_counts,
     cov_cluster_clustering,
+    cov_gt,
 ):
     # Max relative difference
     print()
@@ -376,6 +395,11 @@ def print_rel_diff(
         "xi_cov",
         cov_cluster_clustering[1, 1, 1:3, 1:3, 10:20, 10:20],
         benchmark_values.cov_cluster_clustering,
+    )
+    print_diff(
+        "gt_cov",
+        cov_gt[1, 1, 0:2, 0:2],
+        benchmark_values.cov_gt,
     )
 
 
@@ -415,6 +439,7 @@ def test_clustersummmarystatitistics():
         cluster_clustering,
         cov_cluster_counts,
         cov_cluster_clustering,
+        cov_gt,
     ) = get_values(*cl_summ_stats)
 
     print("---------------------------")
@@ -425,6 +450,7 @@ def test_clustersummmarystatitistics():
         cluster_clustering,
         cov_cluster_counts,
         cov_cluster_clustering,
+        cov_gt,
     )
 
     assert_allclose(cluster_counts, benchmark_values.cluster_counts, rtol=1e-2)
@@ -442,6 +468,8 @@ def test_clustersummmarystatitistics():
         benchmark_values.cov_cluster_clustering,
         rtol=5e-2,
     )
+
+    assert_allclose(cov_gt[1, 1, 0:2, 0:2], benchmark_values.cov_gt, rtol=5e-2)
 
     # the covariance is implemented only for the monopole
     cluster_clustering_statistics = cl_summ_stats[5]
@@ -472,6 +500,7 @@ def test_clustersummmarystatitistics_interp():
         cluster_clustering,
         cov_cluster_counts,
         cov_cluster_clustering,
+        cov_gt,
     ) = get_values(*cl_summ_stats)
 
     print("---------------------------")
@@ -482,6 +511,7 @@ def test_clustersummmarystatitistics_interp():
         cluster_clustering,
         cov_cluster_counts,
         cov_cluster_clustering,
+        cov_gt,
     )
     # results to be evaluated
     """

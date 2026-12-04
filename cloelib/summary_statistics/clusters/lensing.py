@@ -12,6 +12,7 @@ import numpy as np
 from cloelib.observables.halos.halo_abundance import CastroHaloAbundance
 
 # cloelib imports
+from cloelib.auxiliary.cluster_covariance import get_gt_covariance
 from cloelib.observables.halos.halo_profile import HaloProfile
 from cloelib.summary_statistics.clusters.statistics_modeling import (
     ClusterStatisticsModeling,
@@ -26,6 +27,7 @@ class ClusterWeakLensing:
         cluster_statitstics_modeling: ClusterStatisticsModeling,
         profile: HaloProfile,
         halo_concentration: float,
+        covariance_settings: dict | None = None,
     ):
         """
         Initializes the cluster profile lensing
@@ -39,6 +41,11 @@ class ClusterWeakLensing:
             Halo weak lensing radial profile object
         halo_concentration : float
             Halo concentration
+        covariance_settings : dict, None
+            Keyword arguments of `ClusterWeakLensingCovariance` (e.g. n_eff,
+            sigma_e, nonlinear_perturbations, source_selection), used by
+            `get_gt` with ``return_covariance=True``. If None, its defaults are
+            used.
         """
         halo_abundance = cluster_statitstics_modeling.halo_abundance
         Delta_abundance = halo_abundance.overdensity_type
@@ -64,12 +71,19 @@ class ClusterWeakLensing:
         # internal values
         self.halo_concentration = halo_concentration
 
+        # settings of the reduced shear covariance
+        self.covariance_settings = (
+            {} if covariance_settings is None else dict(covariance_settings)
+        )
+
     def _get_profile(
         self,
         z_obs_edges,
         lambda_obs_edges,
         radius_edges,
         effective_inverse_critical_surface_mass_density=None,
+        return_covariance=False,
+        optical_selection_correction=None,
     ):
         """Compute weak lensing profile, it can be excess surface density or reduced shear.
 
@@ -85,13 +99,33 @@ class ClusterWeakLensing:
             The effective inverse of the critical surface density.
             If provided, it must be shape (ztrue, M, radius) and this function
             returns the reduced shear, else it returns the excess surface density.
+        return_covariance : bool, optional
+            If true, also returns the covariance of the reduced shear, computed
+            by `get_gt_covariance` with `covariance_settings`. Implemented only
+            for the reduced shear. Default: False.
+        optical_selection_correction : numpy.ndarray, None
+            Multiplicative optical selection bias correction of the profile,
+            with shape broadcastable to (z_obs, lambda_obs, radius). If not
+            None, it is applied to the returned profile and to the intrinsic
+            term of the covariance (see `get_gt_covariance`).
 
         Returns
         -------
         wl_profile_mean_values : numpy.ndarray
             Weak lensing quantity (excess surface density or reduced shear) in redshift,
             richness, and radial bins.
+        cov_gt : numpy.ndarray, optional
+            Covariance of the reduced shear, with shape
+            (z_obs, z_obs, lambda_obs, lambda_obs, radius, radius).
+            Returned only when `return_covariance` is true.
         """
+        if (
+            return_covariance
+            and effective_inverse_critical_surface_mass_density is None
+        ):
+            raise ValueError(
+                "The covariance is implemented only for the reduced shear (get_gt)."
+            )
         ############################################
         # Get cluster statistics modeling quantities
         ############################################
@@ -101,12 +135,17 @@ class ClusterWeakLensing:
                 z_obs_edges, lambda_obs_edges
             )
         )
-        # cluster counts : (z_obs, lambda_obs)
-        cluster_counts = self.cluster_statitstics_modeling.integrate_probe_function_in_redshift(
-            # integral of P(lambda_obs_bin,z_obs_bin|M, z)*dn/dM on lambda_obs bins and mass : (lambda_obs, ztrue)
+        # integral of P(lambda_obs_bin,z_obs_bin|M, z)*dn/dM over mass : (z_obs, lambda_obs, ztrue)
+        number_density = (
             self.cluster_statitstics_modeling.integrate_probe_function_in_mass(
                 np.ones((1, 1)), window_redshift_lambda_obs
-            ),
+            )
+        )
+        # cluster counts : (z_obs, lambda_obs)
+        cluster_counts = (
+            self.cluster_statitstics_modeling.integrate_probe_function_in_redshift(
+                number_density
+            )
         )
 
         ########################
@@ -151,9 +190,29 @@ class ClusterWeakLensing:
                 excess_surface_density_in_window_lambda_obs_mass_integrated,
             )
         ) / cluster_counts[:, :, np.newaxis]
-        return wl_profile_mean_values
+        if optical_selection_correction is not None:
+            wl_profile_mean_values = (
+                wl_profile_mean_values * optical_selection_correction
+            )
+        if not return_covariance:
+            return wl_profile_mean_values
 
-    def get_DeltaSigma(self, z_obs_edges, lambda_obs_edges, radius_edges):
+        cov_gt = get_gt_covariance(
+            self,
+            z_obs_edges,
+            lambda_obs_edges,
+            radius_edges,
+            window_redshift_lambda_obs,
+            number_density,
+            cluster_counts,
+            optical_selection_correction=optical_selection_correction,
+            covariance_settings=self.covariance_settings,
+        )
+        return wl_profile_mean_values, cov_gt
+
+    def get_DeltaSigma(
+        self, z_obs_edges, lambda_obs_edges, radius_edges, return_covariance=False
+    ):
         """Compute excess surface density profile.
 
         Parameters
@@ -164,12 +223,20 @@ class ClusterWeakLensing:
             Edges of richness bins for the integration.
         radius_edges : numpy.ndarray
             Edges of radial bins for the profile, computed at the center of the bins.
+        return_covariance : bool, optional
+            Present for consistency with `get_gt`. The covariance is
+            implemented only for the reduced shear, so True raises a
+            NotImplementedError. Default: False.
 
         Returns
         -------
         deltasigma_mean_values : numpy.ndarray
             Excess surface density in redshift, richness, and radial bins.
         """
+        if return_covariance:
+            raise NotImplementedError(
+                "The covariance is implemented only for the reduced shear (get_gt)."
+            )
         # output : (z_obs, lambda_obs, radius)
         return self._get_profile(
             z_obs_edges,
@@ -179,7 +246,12 @@ class ClusterWeakLensing:
         )
 
     def get_gt(
-        self, z_obs_edges, lambda_obs_edges, radius_edges, opt_sel_bias_params=None
+        self,
+        z_obs_edges,
+        lambda_obs_edges,
+        radius_edges,
+        opt_sel_bias_params=None,
+        return_covariance=False,
     ):
         """Compute reduced shear profile.
 
@@ -199,45 +271,56 @@ class ClusterWeakLensing:
             The values must be ``opt_sel_bias_params=(R0, A, alpha, beta, gamma)``,
             where each individual parameter must be either float or have shape
             (redshift, richness) bins.
+        return_covariance : bool, optional
+            If true, also returns the Gaussian covariance of the reduced shear
+            (shape noise, LSS and intrinsic terms, Wu et al. 2019), computed by
+            `get_gt_covariance` with `covariance_settings`. The radii
+            are physical Mpc/h. Default: False.
 
         Returns
         -------
         gt_mean_values : numpy.ndarray
            Reduced shear in redshift, richness, and radial bins.
+        cov_gt : numpy.ndarray, optional
+            Covariance of the reduced shear, diagonal in redshift bins, with shape
+            (z_obs, z_obs, lambda_obs, lambda_obs, radius, radius). With
+            `opt_sel_bias_params`, the optical selection bias correction is
+            applied also to its intrinsic term (see `get_gt_covariance`).
+            Returned only when `return_covariance` is true.
+
+        Examples
+        --------
+        >>> gt = cluster_wl.get_gt(z_obs_edges, lambda_obs_edges, radius_edges)
+        >>> gt, cov = cluster_wl.get_gt(
+        ...     z_obs_edges, lambda_obs_edges, radius_edges, return_covariance=True
+        ... )
         """
         z_obs_edges_size = len(z_obs_edges) - 1
 
         # Effective inverse critical surface mass density : (z_obs, ztrue)
-        effective_inverse_critical_surface_mass_density = np.zeros(
-            (
-                z_obs_edges_size,
-                self.cluster_statitstics_modeling.tabulated_integrands["ztrue"].size,
-            )
+        # the sources are selected at the true redshift of the clusters
+        effective_inverse_critical_surface_mass_density = np.tile(
+            self.profile.sigma_crit_inv_eff(
+                self.cluster_statitstics_modeling.tabulated_integrands["ztrue"]
+            ),
+            (z_obs_edges_size, 1),
         )
-        for ind_z in range(z_obs_edges_size):
-            effective_inverse_critical_surface_mass_density[ind_z] = (
-                self.profile.sigma_crit_inv_eff(
-                    self.cluster_statitstics_modeling.tabulated_integrands["ztrue"],
-                    ind_z,
-                )
-            )
 
-        # output : (z_obs, lambda_obs, radius)
-        opt_sel_corr = 1
+        opt_sel_corr = None
         if opt_sel_bias_params is not None:
             # correction at the center of the radial bins : (z_obs, lambda_obs, radius)
             opt_sel_corr = self.optical_selection_bias_correction(
                 0.5 * (radius_edges[:-1] + radius_edges[1:]),
                 *(np.asarray(par)[..., np.newaxis] for par in opt_sel_bias_params),
             )
-        return (
-            self._get_profile(
-                z_obs_edges,
-                lambda_obs_edges,
-                radius_edges,
-                effective_inverse_critical_surface_mass_density,
-            )
-            * opt_sel_corr
+        # output : (z_obs, lambda_obs, radius), and covariance if requested
+        return self._get_profile(
+            z_obs_edges,
+            lambda_obs_edges,
+            radius_edges,
+            effective_inverse_critical_surface_mass_density,
+            return_covariance=return_covariance,
+            optical_selection_correction=opt_sel_corr,
         )
 
     @staticmethod
