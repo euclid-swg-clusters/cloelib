@@ -12,40 +12,127 @@ from cloelib.observables.halos.halo_model_properties import HaloModelProperties
 
 
 class HaloProfileBase:
+    # source redshift distribution, see `set_source_redshift_distribution`
+    mean_nz: np.ndarray
+    sigma_nz: np.ndarray
+    alpha_nz: np.ndarray
+    z_min_tomo_bin: np.ndarray
+    zs_max: float
+    Delta_z: float
+    z_grid_size: int
+
     def __init__(
         self,
         halo_model_properties: HaloModelProperties,
         overdensity_type: str = "vir",
         overdensity: int = 200,
-        z=np.linspace(1.0e-5, 6.0 - 1.0e-5, 500),
-        zs_max: float = 4.0,
-        mean_nz: float = 0.4,
-        sigma_nz: float = 0.3,
-        alpha_nz: float = 0.4,
     ):
         r"""Parent class computing quantities used in mass profile models.
 
         Initialize the class with given perturbations and overdensity definition.
+        The source redshift distribution, needed only for the lensing efficiency
+        (`sigma_crit_inv_eff`), is set with `set_source_redshift_distribution`.
 
         Parameters
         ----------
         halo_model_properties : HaloModelProperties
             An object from the `HaloModelProperties` class.
+        overdensity_type : str, optional
+            Overdensity type, default "vir".
+        overdensity : int, optional
+            Overdensity value, default 200.
         """
         self.halo_model_properties = halo_model_properties
         self.overdensity_type = overdensity_type
         self.overdensity = overdensity
+        # source redshift distribution, see `set_source_redshift_distribution`
+        self._has_source_redshift_distribution = False
 
-        # ???
-        self.z = z
+    def set_source_redshift_distribution(
+        self,
+        mean_nz: np.ndarray,
+        sigma_nz: np.ndarray,
+        alpha_nz: np.ndarray,
+        z_min_tomo_bin: np.ndarray,
+        zs_max: float = 3.0,
+        Delta_z: float = 0.05,
+        z_grid_size: int = 50,
+    ):
+        r"""Set the redshift distribution of the sources.
+
+        Required by the lensing efficiency (`sigma_crit_inv_eff`).
+
+        Parameters
+        ----------
+        mean_nz : np.ndarray
+            Location parameter of the skew-normal redshift distribution of the
+            sources in the tomographic bins >= t,
+            shape (Number of tomographic source redshift bins,).
+        sigma_nz : np.ndarray
+            Scale parameter of the skew-normal redshift distribution of the
+            sources in the tomographic bins >= t,
+            shape (Number of tomographic source redshift bins,).
+        alpha_nz : np.ndarray
+            Skewness parameter of the skew-normal redshift distribution of the
+            sources in the tomographic bins >= t,
+            shape (Number of tomographic source redshift bins,).
+        z_min_tomo_bin : np.ndarray
+            Lower edge of each tomographic bin t, in increasing order,
+            shape (Number of tomographic source redshift bins,), used to select
+            the first tomographic bin of the source sample (see `get_tomo_bin_index`).
+        zs_max : float, optional
+            Maximum source redshift for lensing calculations, default 3.0.
+        Delta_z : float, optional
+            Minimum redshift separation between the clusters and the lower edge of
+            the tomographic bins of the sources, default 0.05.
+        z_grid_size : int, optional
+            Number of source-redshift grid points used for the quadrature in
+            `sigma_crit_inv_eff`, default 50.
+
+        Notes
+        -----
+        For a cluster with observed redshift z_obs, the source sample consists
+        of the galaxies in the tomographic bins t, t+1, ..., where t is the first
+        tomographic bin with lower edge larger than z_obs + Delta_z. In the model,
+        z_obs is approximated by the true redshift of the cluster (see
+        `sigma_crit_inv_eff`). Its redshift distribution is modeled with a
+        skew-normal distribution of parameters (alpha_nz[t], mean_nz[t], sigma_nz[t]),
+        normalized between 0 and zs_max: the sources in front of the cluster are
+        part of the sample, with zero lensing signal.
+        """
+        nz_pars = [
+            np.atleast_1d(par) for par in (mean_nz, sigma_nz, alpha_nz, z_min_tomo_bin)
+        ]
+        sizes = [par.size for par in nz_pars]
+        if len(set(sizes)) != 1:
+            raise ValueError(
+                "mean_nz, sigma_nz, alpha_nz and z_min_tomo_bin must have the same "
+                f"size (number of tomographic bins), got {sizes}."
+            )
+        # the source redshifts reach zs_max - 1e-5 (see `sigma_crit_inv_eff`):
+        # the interpolated distances must be tabulated up to there
+        da_interp = self.halo_model_properties.da_interp
+        if self.halo_model_properties.interpolate_da and da_interp is not None:
+            z_max_tab = da_interp.get_knots()[-1]
+            if zs_max - 1.0e-5 > z_max_tab:
+                raise ValueError(
+                    f"zs_max = {zs_max} is beyond the redshift range of the "
+                    f"interpolated angular diameter distance (z <= {z_max_tab}) of "
+                    "the HaloModelProperties: extend its z grid or lower zs_max."
+                )
+        self.mean_nz, self.sigma_nz, self.alpha_nz, self.z_min_tomo_bin = nz_pars
         self.zs_max = zs_max
-        self.mean_nz = mean_nz
-        self.sigma_nz = sigma_nz
-        self.alpha_nz = alpha_nz
+        self.Delta_z = Delta_z
+        self.z_grid_size = z_grid_size
+        self._has_source_redshift_distribution = True
 
-        # ??? evaluated at true redshift
-        self.nzsnorM = np.vectorize(self.n_zs_norM)(self.z)
-        self.nzs = self.n_zs(self.z)
+    def _check_source_redshift_distribution(self):
+        r"""Raise an error if the source redshift distribution is not set."""
+        if not self._has_source_redshift_distribution:
+            raise ValueError(
+                "The source redshift distribution is required for the lensing "
+                "efficiency: set it with `set_source_redshift_distribution`."
+            )
 
     @property
     def background(self):
@@ -97,91 +184,146 @@ class HaloProfileBase:
 
         return 1e-12 * sig_crit / self.background.h  # Msun pc^{-2} h
 
-    def n_zs_norM(self, z):
+    def get_tomo_bin_index(self, z_obs):
         r"""
-        Galaxy number density normalization.
+        Select the first tomographic bin of the source sample.
 
-        Computes the galaxy number density normalization given a lens redshift.
+        Returns the first index t such that z_min_tomo_bin[t] > z_obs + Delta_z,
+        i.e. the sources are the galaxies in the tomographic bins t, t+1, ...
 
         Parameters
         ----------
-        z: float or np.ndarray
-            Lens redshift.
+        z_obs : float
+            Observed redshift of the cluster.
 
         Returns
         -------
-        n_zs_norM: float or np.ndarray
-            Galaxy number density normalization per redshift
+        ind_tomo_bin: int or None
+            Index into mean_nz/sigma_nz/alpha_nz/z_min_tomo_bin, None if no
+            tomographic bin satisfies the condition.
         """
-        n_zs_norM = 1.0 / (
+        self._check_source_redshift_distribution()
+        mask = self.z_min_tomo_bin > z_obs + self.Delta_z
+        if not np.any(mask):
+            return None
+        return int(np.argmax(mask))
+
+    def n_zs_norM(self, ind_tomo_bin):
+        r"""
+        Normalization of the source redshift distribution between 0 and zs_max.
+
+        Parameters
+        ----------
+        ind_tomo_bin: int
+            Index into mean_nz/sigma_nz/alpha_nz for the tomographic bin,
+            as returned by `get_tomo_bin_index`.
+
+        Returns
+        -------
+        n_zs_norM: float
+            Inverse of the integral of `n_zs` between 0 and zs_max.
+        """
+        self._check_source_redshift_distribution()
+        return 1.0 / (
             skewnorm.cdf(
                 self.zs_max,
-                self.alpha_nz,
-                self.mean_nz,
-                self.sigma_nz,
+                self.alpha_nz[ind_tomo_bin],
+                self.mean_nz[ind_tomo_bin],
+                self.sigma_nz[ind_tomo_bin],
             )
             - skewnorm.cdf(
-                z,
-                self.alpha_nz,
-                self.mean_nz,
-                self.sigma_nz,
+                0.0,
+                self.alpha_nz[ind_tomo_bin],
+                self.mean_nz[ind_tomo_bin],
+                self.sigma_nz[ind_tomo_bin],
             )
         )
 
-        return n_zs_norM
-
-    def n_zs(self, z):
+    def n_zs(self, z, ind_tomo_bin):
         r"""
-        Galaxy number density.
-
-        Computes the galaxy number density given a lens redshift.
+        Redshift distribution of the sources.
 
         Parameters
         ----------
         z: float or np.ndarray
-            Lens redshift.
+            Source redshift.
+        ind_tomo_bin: int
+            Index into mean_nz/sigma_nz/alpha_nz for the tomographic bin,
+            as returned by `get_tomo_bin_index`.
 
         Returns
         -------
         n_zs: float or np.ndarray
-            Galaxy number density per redshift
+            Skew-normal redshift distribution of the sources in the tomographic
+            bins >= ind_tomo_bin, at the source redshift z (not normalized)
         """
-        n_zs = np.zeros((z.size, len(self.z)))
-        for z_ind, _z in enumerate(z):
-            z_s = np.linspace(_z + 1.0e-10, self.zs_max, len(self.z))
-            n_zs[z_ind] = skewnorm.pdf(
-                z_s,
-                self.alpha_nz,
-                self.mean_nz,
-                self.sigma_nz,
-            )
+        self._check_source_redshift_distribution()
+        return skewnorm.pdf(
+            z,
+            self.alpha_nz[ind_tomo_bin],
+            self.mean_nz[ind_tomo_bin],
+            self.sigma_nz[ind_tomo_bin],
+        )
 
-        return n_zs
-
-    def sigma_crit_inv_eff(self, z, zbin):
+    def sigma_crit_inv_eff(self, z, power=1):
         r"""
         Effective inverse critical surface mass density.
 
-        Computes the effective critical surface mass density at
-        the given lens redshift.
+        Computes the effective inverse critical surface mass density at
+        the true cluster redshift, or its moment of order ``power``:
+
+        ..math:
+            \langle \Sigma_{\rm crit}^{-p} \rangle(z) =
+            \frac{\int_{z}^{z_{\rm s,max}} dz_s\, n_t(z_s)\, \Sigma_{\rm crit}^{-p}(z, z_s)}
+            {\int_{0}^{z_{\rm s,max}} dz_s\, n_t(z_s)}
+
+        where n_t is the redshift distribution of the sources in the tomographic
+        bins t, t+1, ... selected with `get_tomo_bin_index`, approximating the
+        observed redshift of the cluster with its true redshift. The sources in
+        front of the cluster have zero lensing signal. The result is zero if no
+        tomographic bin satisfies the condition, or for z >= zs_max.
 
         Parameters
         ----------
-        z: float or np.ndarray
-            Lens redshift.
-        zbin: int
-            Index of the lens redshift bin.
+        z: np.ndarray
+            True cluster redshift.
+        power: int, optional
+            Order p of the moment of the inverse critical surface mass density:
+            1 (default) for the tangential shear, 2 for the reduced shear.
 
         Returns
         -------
-        m_sigma_crit_m1: float
-            Effective inverse critical surface mass density (units : pc^2 / Msun / h)
+        m_sigma_crit_m1: np.ndarray
+            Effective inverse critical surface mass density, or its moment of order
+            ``power`` (units : (pc^2 / Msun / h)^power)
         """
-        # z_s is temporarily hard-coded
-        z_s = np.linspace(z + 1.0e-10, self.zs_max, len(self.z), axis=1)
-        sig_crit_m1 = self.nzs[zbin] * 1.0 / self.sigma_crit(z, z_s)
+        self._check_source_redshift_distribution()
+        z = np.asarray(z)
+        sig_crit_inv_eff = np.zeros(z.shape)
 
-        return self.nzsnorM[zbin] * simpson(sig_crit_m1, x=z_s)  # pc^2 / Msun / h
+        # first tomographic bin of the sources of each cluster (None: no sources)
+        ind_tomo_bins = [self.get_tomo_bin_index(z_cl) for z_cl in z]
+
+        for ind_tomo_bin in sorted({t for t in ind_tomo_bins if t is not None}):
+            # clusters with these sources (no sources behind clusters with z >= zs_max)
+            clusters = np.array([t == ind_tomo_bin for t in ind_tomo_bins]) & (
+                z < self.zs_max
+            )
+            if not np.any(clusters):
+                continue
+            z_s = np.linspace(z[clusters], self.zs_max, self.z_grid_size, axis=1)
+            # last point slightly below zs_max, where the distances may not be tabulated
+            z_s[:, -1] = self.zs_max - 1.0e-5
+            with np.errstate(divide="ignore", invalid="ignore"):
+                # zero lensing for sources at the cluster redshift
+                sig_crit_m1 = (
+                    self.n_zs(z_s, ind_tomo_bin)
+                    / self.sigma_crit(z[clusters], z_s) ** power
+                )
+            sig_crit_inv_eff[clusters] = self.n_zs_norM(ind_tomo_bin) * simpson(
+                np.nan_to_num(sig_crit_m1, nan=0.0, posinf=0.0), x=z_s
+            )  # (pc^2 / Msun / h)^power
+        return sig_crit_inv_eff
 
     def surface_mass_density_args(self, R, z, M, radius_units="Mpc/h"):
         r"""
