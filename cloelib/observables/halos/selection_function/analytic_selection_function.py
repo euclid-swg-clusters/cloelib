@@ -61,6 +61,8 @@ class AnalyticSelectionFunction:
         \mu(\lambda,z) = \max\left[1,
         \mu_{\lambda_0} + (\mu_0 +z\mu_z)  (\lambda- \lambda_{\rm pivot})\right]\,,
 
+        with $\lambda_{\rm pivot}=25$,
+
         ..math:
         \sigma(\lambda,z) = (\sigma_0 + z \sigma_z) \lambda^{\sigma_{\rm exp} }\,.
 
@@ -81,40 +83,58 @@ class AnalyticSelectionFunction:
         + \varsigma_z \frac{z}{z_{\rm pivot}} \cdot \frac{\lambda_{\rm ob}
         - \mu(\lambda,z)} {\mu(\lambda,z)}
 
+        with $z_{\rm pivot}=0.2$.
+
         Parameters
         ----------
         halo_mass_observable: HaloMassObservable,
             Object that contains the distribution of true richness given mass
         sig_lambda_norm: float
-            Amplitude of the observed proxy - true proxy relation ($\sigma_0$)
+            Normalization of the standard deviation $\sigma$ of the Gaussian
+            component of the observed richness distribution ($\sigma_0$)
         sig_lambda_z: float
-            Redshift evolution of the observed proxy - true proxy relation ($\sigma_z$)
+            Linear redshift evolution of the normalization of the standard
+            deviation $\sigma$ ($\sigma_z$)
         sig_lambda_exponent: float
-            Exponential evolution of the observed proxy - true proxy relation ($\sigma_{\rm exp}$)
+            Power-law exponent of the true richness dependence of the standard
+            deviation $\sigma$ ($\sigma_{\rm exp}$)
         mu_lambda_norm: float
-            $\mu_0$ in the formula of $\mu$
+            Slope at $z=0$ of the linear relation between the mean observed
+            richness $\mu$ and the true richness ($\mu_0$)
         mu_lambda_z: float
-            $\mu_z$ in the formula of $\mu$
+            Linear redshift evolution of the slope of the mean observed
+            richness - true richness relation ($\mu_z$)
         mu_lambda_0: float
-            $\mu_{\lambda_0}$ in the formula of $\mu$
+            Mean observed richness $\mu$ at the pivot true richness
+            $\lambda_{\rm pivot}=25$ ($\mu_{\lambda_0}$)
         tau_lambda_norm: float
-            $\tau_0$ in the formula of $\tau$
+            Normalization of the exponential slope $\tau$ of the projection
+            effect component of the observed richness distribution ($\tau_0$)
         tau_lambda_z: float
-            $\tau_z$ in the formula of $\tau$
+            Linear redshift evolution of the normalization of the exponential
+            slope $\tau$ ($\tau_z$)
         tau_lambda_exponent: float
-            $\tau_{\rm exp}$ in the formula of $\tau$
+            Power-law exponent of the true richness dependence of the
+            exponential slope $\tau$ ($\tau_{\rm exp}$)
         fprj_lambda_norm: float
-            $f_{\rm prj,0}$ in the formula of $f_{\rm prj}$
+            Normalization of the fraction of clusters affected by projection
+            effects $f_{\rm prj}$ ($f_{\rm prj,0}$)
         fprj_lambda_z: float
-            $f_{\rm prj,z}$ in the formula of $f_{\rm prj}$
+            Linear redshift evolution of the power-law exponent of the
+            projected fraction $f_{\rm prj}$ ($f_{\rm prj,z}$)
         fprj_lambda_exponent: float
-            $f_{\rm prj,exp}$ in the formula of $f_{\rm prj}$
+            Power-law exponent at $z=0$ of the true richness dependence of the
+            projected fraction $f_{\rm prj}$ ($f_{\rm prj,exp}$)
         sig_z_lambda_exponent: float
-            Exponent in the richness-dependent part of the $z_{\rm ob}$ probability distribution function ($\varsigma_{\rm exp}$)
+            Power-law exponent of the mean observed richness dependence of the
+            observed redshift standard deviation $\sigma_z$ ($\varsigma_{\rm exp}$)
         sig_z_lambda_norm: float
-            Amplitude of the richness-dependent part of the $z_{\rm ob}$ probability distribution function ($\varsigma_0$)
+            Normalization of the richness dependent term of the observed
+            redshift standard deviation $\sigma_z$ ($\varsigma_0$)
         sig_z_z_norm: float
-            Amplitude of the $z_{\rm ob}$ probability distribution function ($\varsigma_z$)
+            Amplitude of the term of the observed redshift standard deviation
+            $\sigma_z$ that scales with redshift and with the relative offset
+            of the observed richness from $\mu$ ($\varsigma_z$)
         z_tab_integ: int
             Number of points to be used for z_obs integration.
         lambda_tab_integ: list
