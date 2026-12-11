@@ -15,7 +15,7 @@ from cloelib.observables.halos.halo_mass_observable import (
 from cloelib.observables.halos.halo_profile import NFWHaloProfile
 from cloelib.observables.halos.halo_model_properties import HaloModelProperties
 from cloelib.observables.halos.selection_function import (
-    GaussianSelectionFunction,
+    DESy1SelectionFunction,
     NumericalSelectionFunction,
 )
 from cloelib.summary_statistics.clusters import (
@@ -27,17 +27,17 @@ from cloelib.summary_statistics.clusters import (
 
 
 def get_sf_gaussian(**sel_pars):
-    sf_counts = GaussianSelectionFunction(
+    sf_counts = DESy1SelectionFunction(
         **sel_pars,
         lambda_tab_integ=[31, 31, 31, 51],
         z_tab_integ=31,
     )
-    sf_profiles = GaussianSelectionFunction(
+    sf_profiles = DESy1SelectionFunction(
         **sel_pars,
         lambda_tab_integ=[31, 31, 31, 51],
         z_tab_integ=31,
     )
-    sf_clustering = GaussianSelectionFunction(
+    sf_clustering = DESy1SelectionFunction(
         **sel_pars,
         lambda_tab_integ=[31, 51],
         z_tab_integ=31,
@@ -106,7 +106,7 @@ def get_sf_interp(**sel_pars):
         "lambda_obs": np.linspace(20, 500, 481),
     }
     print("Test with gaussian input data")
-    gaussian_sf = GaussianSelectionFunction(
+    gaussian_sf = DESy1SelectionFunction(
         **sel_pars,
         lambda_tab_integ=[31, 31, 31, 51],
         z_tab_integ=31,
