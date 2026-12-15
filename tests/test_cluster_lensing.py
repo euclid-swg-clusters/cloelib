@@ -11,6 +11,7 @@ from cloelib.observables.halos.halo_model_properties import HaloModelProperties
 from cloelib.observables.halos.halo_profile import (
     BMOHaloProfile,
     EmulatorMiscenteredHaloProfile,
+    MiscenteredHaloProfile,
 )
 from cloelib.observables.halos.selection_function import GaussianSelectionFunction
 from cloelib.summary_statistics.clusters import (
@@ -254,3 +255,32 @@ def test_lensing_miscentering():
                 cluster_wl.profile.halo_model_properties, overdensity_type="crit"
             ),
         )
+
+
+def test_lensing_numerical_miscentered_profile():
+    # the numerical miscentered profile can replace the emulator
+    print("# Lensing profile with the numerical miscentered profile")
+
+    cluster_wl_emu = _get_cluster_weak_lensing()
+    cluster_wl = ClusterWeakLensing(
+        cluster_wl_emu.cluster_statitstics_modeling,
+        cluster_wl_emu.profile,
+        halo_concentration=4.0,
+        miscentered_profile=MiscenteredHaloProfile(
+            cluster_wl_emu.profile.halo_model_properties, two_halo="sum"
+        ),
+    )
+    args = (
+        np.array([0.3, 0.5, 0.7]),
+        np.array([20.0, 30.0, 60.0]),
+        np.geomspace(0.3, 10.0, 6),
+    )
+    miscentering_params = ((0.6, None), (0.3, 0.1), (0.1, 0.4))
+    gt = cluster_wl.get_gt(*args, miscentering_params=miscentering_params)
+    assert gt.shape == (2, 2, 5)
+    # emulator accuracy ~1e-2
+    assert_allclose(
+        gt,
+        cluster_wl_emu.get_gt(*args, miscentering_params=miscentering_params),
+        rtol=1e-2,
+    )

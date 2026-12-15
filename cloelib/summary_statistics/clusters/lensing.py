@@ -48,8 +48,8 @@ class ClusterWeakLensing:
             `get_gt` with ``return_covariance=True``. If None, its defaults are
             used.
         miscentered_profile : Profile, None
-            Profile of the miscentered clusters (e.g.
-            ``EmulatorMiscenteredHaloProfile``), whose surface mass density
+            Profile of the miscentered clusters (``MiscenteredHaloProfile``,
+            numerical, or ``EmulatorMiscenteredHaloProfile``), whose surface mass density
             methods take the miscentering scale ``sigma_off`` after the
             concentration. Required to use ``miscentering_params`` in
             `get_DeltaSigma` and `get_gt`.

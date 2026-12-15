@@ -9,7 +9,10 @@ from cloelib.cosmology.camb_cosmology import CAMBBackground, CAMBLinearPerturbat
 from cloelib.observables.halos.halo_abundance import CastroHaloAbundance
 from cloelib.observables.halos.halo_profile import BMOHaloProfile, NFWHaloProfile
 from cloelib.observables.halos.halo_model_properties import HaloModelProperties
-from cloelib.observables.halos.halo_profile import EmulatorMiscenteredHaloProfile
+from cloelib.observables.halos.halo_profile import (
+    EmulatorMiscenteredHaloProfile,
+    MiscenteredHaloProfile,
+)
 
 # Source redshift distribution: skew-normal parameters and lower edges of the
 # tomographic bins, placeholder values provided by OU-SHE
@@ -718,6 +721,160 @@ def test_misc_profile_2h():
     for key, vals in _reference_vals.items():
         print("    %s" % key)
         assert_allclose(_computed_vals[key], **vals)
+
+
+def test_numerical_misc_profile():
+    # Miscentered profile from the exact average over the offsets (numerical)
+    print("# MiscenteredHaloProfile")
+
+    R_test = np.array([0.1, 0.3, 1.0, 3.0])  # Mpc/h, below and above sigma_off
+    z_test = np.linspace(0.01, 0.5, 4)
+    M_test = np.array([5e14])
+    c_test = 4.0
+    sigma_off_test = 0.2  # Mpc/h
+    halo_model_properties = _get_halo_model_properties()
+
+    # Brute-force average of the centered profile over the Rayleigh offsets
+    # (Gauss-Legendre, u = R_off / sigma_off < 10, 2000 points) and the angles
+    # (800 points), converged to 5e-6 (Sigma) and 1e-4 (DeltaSigma); DeltaSigma
+    # from the mean of Sigma_off within R on a logarithmic grid (801 points).
+    # Shape (z_test.size, R_test.size), units h * Msun / pc**2.
+    _reference_vals = {
+        "BMO": {
+            "surface_mass_density": [
+                [431.410275, 295.528657, 52.612942, 3.546121],
+                [480.154306, 324.211097, 53.480601, 3.142944],
+                [531.206843, 353.574821, 53.965562, 2.750462],
+                [583.391446, 382.912898, 54.071041, 2.384887],
+            ],
+            "excess_surface_mass_density": [
+                [11.575911, 70.909204, 83.370477, 22.922049],
+                [13.344890, 81.279142, 91.952586, 23.961903],
+                [15.268897, 92.471498, 100.717328, 24.897940],
+                [17.307572, 104.241971, 109.443469, 25.714494],
+            ],
+        },
+        "NFW": {
+            "surface_mass_density": [
+                [417.058609, 289.638554, 60.375891, 9.030742],
+                [465.438537, 319.145914, 63.145308, 9.188725],
+                [516.430059, 349.707938, 65.767787, 9.331832],
+                [568.910634, 380.635751, 68.199892, 9.459282],
+            ],
+            "excess_surface_mass_density": [
+                [10.850698, 66.501347, 79.002380, 23.958023],
+                [12.512680, 76.260424, 87.383480, 25.545426],
+                [14.322048, 86.807998, 96.032629, 27.123311],
+                [16.241445, 97.918546, 104.750099, 28.660180],
+            ],
+        },
+    }
+    for profile_model, reference in _reference_vals.items():
+        print(f"    {profile_model}")
+        profile = MiscenteredHaloProfile(
+            halo_model_properties, profile_model=profile_model
+        )
+        Sigma_off = profile.surface_mass_density(
+            R_test, z_test, M_test, c_test, sigma_off_test
+        )
+        DeltaSigma_off = profile.excess_surface_mass_density(
+            R_test, z_test, M_test, c_test, sigma_off_test
+        )
+        assert Sigma_off.shape == DeltaSigma_off.shape == (4, 1, 4)
+        assert_allclose(
+            Sigma_off[:, 0, :], reference["surface_mass_density"], rtol=1e-3
+        )
+        # 5e-3 at R = sigma_off / 2, where DeltaSigma is small
+        assert_allclose(
+            DeltaSigma_off[:, 0, :1],
+            np.array(reference["excess_surface_mass_density"])[:, :1],
+            rtol=6e-3,
+        )
+        assert_allclose(
+            DeltaSigma_off[:, 0, 1:],
+            np.array(reference["excess_surface_mass_density"])[:, 1:],
+            rtol=1e-3,
+        )
+
+    # same profile as the emulator, within the emulator accuracy
+    print("    vs EmulatorMiscenteredHaloProfile")
+    profile = MiscenteredHaloProfile(halo_model_properties)
+    profile_emu = EmulatorMiscenteredHaloProfile(halo_model_properties)
+    profile_emu.set_weights()
+    for func, func_emu, rtol in (
+        (profile.surface_mass_density, profile_emu.surface_mass_density, 1e-2),
+        (
+            profile.excess_surface_mass_density,
+            profile_emu.excess_surface_mass_density,
+            1e-2,
+        ),
+    ):
+        assert_allclose(
+            func(R_test[1:], z_test, M_test, c_test, sigma_off_test),
+            func_emu(R_test[1:], z_test, M_test, c_test, sigma_off_test),
+            rtol=rtol,
+        )
+
+    # miscentered 2-halo term, as in the emulator
+    print("    2-halo term")
+    halo_bias = _get_castro().bias(z_test, M_test)
+    Sigma_1h = profile.surface_mass_density(
+        R_test, z_test, M_test, c_test, sigma_off_test
+    )
+    DeltaSigma_1h = profile.excess_surface_mass_density(
+        R_test, z_test, M_test, c_test, sigma_off_test
+    )
+    profile.two_halo = "sum"
+    assert_allclose(
+        profile.surface_mass_density(
+            R_test, z_test, M_test, c_test, sigma_off_test, halo_bias=halo_bias
+        ),
+        Sigma_1h
+        + profile.surface_mass_density_2h_off(R_test, z_test, sigma_off_test)[
+            :, np.newaxis, :
+        ]
+        * halo_bias[:, :, np.newaxis],
+        rtol=1e-10,
+    )
+    assert_allclose(
+        profile.excess_surface_mass_density(
+            R_test, z_test, M_test, c_test, sigma_off_test, halo_bias=halo_bias
+        ),
+        DeltaSigma_1h
+        + profile.excess_surface_mass_density_2h_off(R_test, z_test, sigma_off_test)[
+            :, np.newaxis, :
+        ]
+        * halo_bias[:, :, np.newaxis],
+        rtol=1e-10,
+    )
+
+    # angular radii correspond to physical radii depending on z; several masses
+    print("    angular radii")
+    profile = MiscenteredHaloProfile(halo_model_properties)
+    theta = np.geomspace(1.0, 20.0, 5)  # arcmin
+    z_two, M_two = np.array([0.3, 0.6]), np.array([1.0e14, 5.0e14])
+    D_A = halo_model_properties.angular_diameter_distance(z_two) * profile.background.h
+    for func in (profile.surface_mass_density, profile.excess_surface_mass_density):
+        out = func(theta, z_two, M_two, c_test, sigma_off_test, radius_units="arcmin")
+        assert out.shape == (z_two.size, M_two.size, theta.size)
+        for i in range(z_two.size):
+            assert_allclose(
+                out[i],
+                func(
+                    np.radians(theta / 60.0) * D_A[i],
+                    z_two[i : i + 1],
+                    M_two,
+                    c_test,
+                    sigma_off_test,
+                )[0],
+                rtol=1e-8,
+            )
+
+    # invalid arguments
+    with assert_raises(ValueError):
+        MiscenteredHaloProfile(halo_model_properties, profile_model="Einasto")
+    with assert_raises(ValueError):
+        profile.surface_mass_density(R_test, z_test, M_test, c_test, 0.0)
 
 
 def test_miscentered_2h_convolution():
