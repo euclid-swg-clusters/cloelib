@@ -1,5 +1,6 @@
 import numpy as np
 
+from cloelib.auxiliary.halo_helpers import piecewise_unit
 from cloelib.observables.halos.halo_model_properties import HaloModelProperties
 
 from .halo_profile_base import HaloProfileBase
@@ -45,12 +46,12 @@ class NFWHaloProfile(HaloProfileBase):
 
         Parameters
         ----------
-        x : float
+        x : float or np.ndarray
             Dimensionless radial coordinates.
 
         Returns
         -------
-        F_NFW: float
+        F_NFW: float or np.ndarray
             One-Halo NFW F term.
 
         Notes
@@ -58,12 +59,14 @@ class NFWHaloProfile(HaloProfileBase):
         Implementation of second part of Eq. 4 from `Golse et al. 2002
         <https://ui.adsabs.harvard.edu/abs/2002A%26A...390..821G/abstract>`_.
         """
-        if x < 1.0:
-            return (1.0 - np.arccosh(1.0 / x) / np.sqrt(1.0 - x**2.0)) / (x**2.0 - 1.0)
-        if x == 1.0:
-            return 1.0 / 3.0
-        if x > 1.0:
-            return (1.0 - np.arccos(1.0 / x) / np.sqrt(x**2.0 - 1.0)) / (x**2.0 - 1.0)
+        return piecewise_unit(
+            x,
+            lambda x: (1.0 - np.arccosh(1.0 / x) / np.sqrt(1.0 - x**2.0))
+            / (x**2.0 - 1.0),
+            1.0 / 3.0,
+            lambda x: (1.0 - np.arccos(1.0 / x) / np.sqrt(x**2.0 - 1.0))
+            / (x**2.0 - 1.0),
+        )
 
     def _g_term(self, x):
         r"""
@@ -73,12 +76,12 @@ class NFWHaloProfile(HaloProfileBase):
 
         Parameters
         ----------
-        x: float
+        x: float or np.ndarray
             Dimensionless radial coordinates.
 
         Returns
         -------
-        G_NFW: float
+        G_NFW: float or np.ndarray
             One-Halo NFW G term.
 
         Notes
@@ -86,12 +89,12 @@ class NFWHaloProfile(HaloProfileBase):
         Implementation of Eq. 5 from `Golse et al. 2002
         <https://ui.adsabs.harvard.edu/abs/2002A%26A...390..821G/abstract>`_.
         """
-        if x < 1.0:
-            return np.log(x / 2.0) + np.arccosh(1.0 / x) / np.sqrt(1.0 - x**2.0)
-        if x == 1.0:
-            return 1.0 + np.log(1.0 / 2.0)
-        if x > 1.0:
-            return np.log(x / 2.0) + np.arccos(1.0 / x) / np.sqrt(x**2.0 - 1.0)
+        return piecewise_unit(
+            x,
+            lambda x: np.log(x / 2.0) + np.arccosh(1.0 / x) / np.sqrt(1.0 - x**2.0),
+            1.0 + np.log(1.0 / 2.0),
+            lambda x: np.log(x / 2.0) + np.arccos(1.0 / x) / np.sqrt(x**2.0 - 1.0),
+        )
 
     @staticmethod
     def _rho_s(Delta, c):
@@ -141,7 +144,7 @@ class NFWHaloProfile(HaloProfileBase):
         Rs = RDelta / c
         x = R / Rs
 
-        F = np.vectorize(self._f_term)(x)
+        F = self._f_term(x)
         rho_s = self._rho_s(Delta, c)
 
         Sigma = 2.0 * rho_s * Rs * F * 1.0e-12
@@ -175,7 +178,7 @@ class NFWHaloProfile(HaloProfileBase):
         Rs = RDelta / c
         x = R / Rs
 
-        G = np.vectorize(self._g_term)(x)
+        G = self._g_term(x)
         rho_s = self._rho_s(Delta, c)
 
         return 4.0 * rho_s * Rs * (G / x**2.0) * 1.0e-12

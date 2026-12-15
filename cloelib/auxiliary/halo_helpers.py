@@ -951,3 +951,33 @@ def tabulated_return(reference_table, func, func_kwargs):
         reference_table["values"] = func(**func_kwargs)
 
     return reference_table["values"]
+
+
+def piecewise_unit(x, below, at_one, above):
+    r"""
+    Evaluate element-wise a function of the dimensionless radius x defined
+    separately for x < 1, x = 1 and x > 1, as the F and G terms of the halo
+    profiles.
+
+    Parameters
+    ----------
+    x : float or np.ndarray
+        Dimensionless radial coordinates.
+    below : callable
+        Function evaluated at the points x < 1 (array in, array out).
+    at_one : float
+        Value at x = 1.
+    above : callable
+        Function evaluated at the points x > 1 (array in, array out).
+
+    Returns
+    -------
+    out : float or np.ndarray
+        Function values, with the shape of x (float for a scalar x).
+    """
+    x = np.asarray(x, dtype=float)
+    out = np.full(x.shape, at_one)
+    lo, hi = x < 1.0, x > 1.0
+    out[lo] = below(x[lo])
+    out[hi] = above(x[hi])
+    return out if out.ndim else float(out)
