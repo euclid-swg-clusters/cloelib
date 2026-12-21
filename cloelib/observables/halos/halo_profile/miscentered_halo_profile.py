@@ -1,5 +1,5 @@
 import numpy as np
-from scipy.integrate import cumulative_trapezoid
+from scipy.integrate import cumulative_simpson
 
 from cloelib.observables.halos.halo_model_properties import HaloModelProperties
 
@@ -66,17 +66,17 @@ class MiscenteredHaloProfile(MiscenteredHaloProfileBase):
     misc_1h_R_min : float, optional
         Minimum radius (Mpc/h) of the logarithmic grid of the miscentered 1-halo
         term; the miscentered profile is taken constant below it in the mean
-        within R. Default ``1e-3``.
+        within R. Default ``1e-4``.
     misc_1h_dlnR : float, optional
         Logarithmic spacing of the grid of the miscentered 1-halo term.
         Default ``0.02``.
 
     Notes
     -----
-    Compared with a brute-force average over the offsets and the angles, the
-    accuracy of the 1-halo term with the default grid is ~1e-4 for
-    :math:`R \gtrsim \sigma_\mathrm{off}` and ~5e-3 for the excess surface
-    density at :math:`R = \sigma_\mathrm{off}/2`.
+    Compared with a brute-force average over the offsets and the angles, for
+    0.05 <= sigma_off <= 0.5 Mpc/h and 0.1 <= R <= 30 Mpc/h, the 1-halo term with
+    the default grid is accurate to 4e-4 (surface density) and 1e-4 (excess surface
+    density).
     """
 
     def __init__(
@@ -92,7 +92,7 @@ class MiscenteredHaloProfile(MiscenteredHaloProfileBase):
         misc_2h_R_min: float = 1.0e-3,
         misc_2h_dlnR: float = 0.02,
         misc_2h_n_sigma: float = 25.0,
-        misc_1h_R_min: float = 1.0e-3,
+        misc_1h_R_min: float = 1.0e-4,
         misc_1h_dlnR: float = 0.02,
     ):
         MiscenteredHaloProfileBase.__init__(
@@ -169,19 +169,26 @@ class MiscenteredHaloProfile(MiscenteredHaloProfileBase):
         # applied to unit profiles (rows): Sigma_off and DeltaSigma_off on the grid
         Sigma_off = kernel.T
         cumulative = (
-            cumulative_trapezoid(
-                Sigma_off * R_grid**2.0, lnR_grid, axis=-1, initial=0.0
+            cumulative_simpson(
+                Sigma_off * R_grid**2.0, x=lnR_grid, axis=-1, initial=0.0
             )
             + 0.5 * Sigma_off[:, :1] * R_min**2.0
         )
         DeltaSigma_off = 2.0 * cumulative / R_grid**2.0 - Sigma_off
-        # linear interpolation in ln R at the requested radii
-        lnR = np.log(R)
-        j = np.clip(np.searchsorted(lnR_grid, lnR) - 1, 0, R_grid.size - 2)
-        t = (lnR - lnR_grid[j]) / (lnR_grid[j + 1] - lnR_grid[j])
+        # cubic Lagrange interpolation in ln R at the requested radii, between the
+        # grid points j + 1 and j + 2 (weights of the points j, ..., j + 3)
+        lnR = np.log(np.maximum(R, R_min))
+        j = np.clip(np.searchsorted(lnR_grid, lnR) - 2, 0, R_grid.size - 4)
+        t = (lnR - lnR_grid[j]) / dlnR
+        weights = (
+            -(t - 1.0) * (t - 2.0) * (t - 3.0) / 6.0,
+            t * (t - 2.0) * (t - 3.0) / 2.0,
+            -t * (t - 1.0) * (t - 3.0) / 2.0,
+            t * (t - 1.0) * (t - 2.0) / 6.0,
+        )
         operator = np.concatenate(
             [
-                P[:, j] * (1.0 - t) + P[:, j + 1] * t
+                sum(P[:, j + k] * weight for k, weight in enumerate(weights))
                 for P in (Sigma_off, DeltaSigma_off)
             ],
             axis=1,

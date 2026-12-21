@@ -782,18 +782,12 @@ def test_numerical_misc_profile():
         )
         assert Sigma_off.shape == DeltaSigma_off.shape == (4, 1, 4)
         assert_allclose(
-            Sigma_off[:, 0, :], reference["surface_mass_density"], rtol=1e-3
-        )
-        # 5e-3 at R = sigma_off / 2, where DeltaSigma is small
-        assert_allclose(
-            DeltaSigma_off[:, 0, :1],
-            np.array(reference["excess_surface_mass_density"])[:, :1],
-            rtol=6e-3,
+            Sigma_off[:, 0, :], reference["surface_mass_density"], rtol=5e-4
         )
         assert_allclose(
-            DeltaSigma_off[:, 0, 1:],
-            np.array(reference["excess_surface_mass_density"])[:, 1:],
-            rtol=1e-3,
+            DeltaSigma_off[:, 0, :],
+            reference["excess_surface_mass_density"],
+            rtol=5e-4,
         )
 
     # same profile as the emulator, within the emulator accuracy
