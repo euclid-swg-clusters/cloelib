@@ -330,6 +330,17 @@ def test_source_redshift_distribution():
             profile.set_source_redshift_distribution(
                 **{**nz_kwargs, "z_min_tomo_bin": np.array([0.5])}, zs_max=2.0
             )
+        # lower edges of the tomographic bins not in strictly increasing order
+        for z_min_tomo_bin in ([0.9, 0.5], [0.5, 0.5]):
+            with assert_raises(ValueError):
+                profile.set_source_redshift_distribution(
+                    **{**nz_kwargs, "z_min_tomo_bin": np.array(z_min_tomo_bin)},
+                    zs_max=2.0,
+                )
+        # a bin with lower edge equal to z_obs + Delta_z is not selected
+        profile.set_source_redshift_distribution(**nz_kwargs, zs_max=2.0, Delta_z=0.0)
+        assert profile.get_tomo_bin_index(0.5) == 1
+        assert profile.get_tomo_bin_index(0.9) is None
 
     # default zs_max, with distances tabulated up to z = 3
     profile = NFWHaloProfile(
