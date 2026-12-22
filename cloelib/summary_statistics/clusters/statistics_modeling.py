@@ -128,7 +128,7 @@ class ClusterStatisticsModeling:
                 integ_ztrue_arr,
                 hubble_units=True,
             )
-            * area
+            * self.area
             * (np.pi**2.0 / 180.0**2.0),
             # hmf at the center of observed redshift bins
             "dn/dM(ztrue,M)": self.halo_abundance.dn_dm(
