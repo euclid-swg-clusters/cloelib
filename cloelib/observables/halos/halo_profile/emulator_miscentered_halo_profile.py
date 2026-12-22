@@ -1,7 +1,9 @@
 import os
 import numpy as np
+from scipy.stats import rayleigh
 
 from cloelib.auxiliary.cluster_emulators import ClusterEmuNet, get_emulator_data
+from cloelib.auxiliary.halo_helpers import convert_distance
 from cloelib.observables.halos.halo_model_properties import HaloModelProperties
 
 from .halo_profile_base import HaloProfileBase
@@ -34,22 +36,19 @@ class EmulatorMiscenteredHaloProfile(HaloProfileBase):
         Overdensity type passed to :class:`HaloProfileCore`.  Default ``"vir"``.
     overdensity : int, optional
         Overdensity value passed to :class:`HaloProfileCore`.  Default ``200``.
-    z : array_like, optional
-        Redshift grid for cosmological calculations.
-    zs_max : float, optional
-        Maximum source redshift for lensing calculations.
-    mean_nz : float, optional
-        Mean of the source redshift distribution.
-    sigma_nz : float, optional
-        Width of the source redshift distribution.
-    alpha_nz : float, optional
-        Shape parameter of the source redshift distribution.
+    two_halo : str, optional
+        If ``"sum"``, the 1-halo and miscentered 2-halo profile are summed.
+        If ``"max"``, the maximum between them is considered at each point.
+        If ``"None"``, the 2-halo is not included. Default is ``"None"``.
+    roff_grid_size : int, optional
+        Number of grid points of the integration over the miscentering offset
+        in the miscentered 2-halo term. Default ``50``.
 
     Notes
     -----
     The default case used in the implementation as for the BMO halo profile,
     with the emulater trained setting tau_vir = 3.0 within these boundaries
-    # Bounds #log10R [cMpc/h] # log10 Rvir [pMpc/h] # c # sigma_off
+    # Bounds #log10R [pMpc/h] # log10 Rvir [pMpc/h] # c # sigma_off [pMpc/h]
     lower_bounds = [-4., np.log10(0.15), 0.5, 0.05]
     upper_bounds = [np.log10(30.), np.log10(2.2), 10., 0.8]
 
@@ -67,23 +66,17 @@ class EmulatorMiscenteredHaloProfile(HaloProfileBase):
         halo_model_properties: HaloModelProperties,
         overdensity_type: str = "vir",
         overdensity: int = 200,
-        z: np.ndarray = np.linspace(1.0e-5, 6.0 - 1.0e-5, 500),
-        zs_max: float = 2.0,
-        mean_nz: float = 0.4,
-        sigma_nz: float = 0.3,
-        alpha_nz: float = 0.4,
+        two_halo: str = "None",
+        roff_grid_size: int = 50,
     ):
         HaloProfileBase.__init__(
             self,
             halo_model_properties,
             overdensity_type=overdensity_type,
             overdensity=overdensity,
-            z=z,
-            zs_max=zs_max,
-            mean_nz=mean_nz,
-            sigma_nz=sigma_nz,
-            alpha_nz=alpha_nz,
         )
+        self.two_halo = two_halo
+        self.roff_grid_size = roff_grid_size
 
         self._trunc_fact = None
         self._emu_sigma = None
@@ -204,18 +197,19 @@ class EmulatorMiscenteredHaloProfile(HaloProfileBase):
             Predicted profile (h Msun/pc²), shape ``(z.size, M.size, R.size)``.
         """
         # Broadcast each quantity to (Nz, NM, NR)
+        out_shape = np.broadcast_shapes(R_mpc.shape, R_vir.shape)
+        n_points = int(np.prod(out_shape))
         inputs = np.column_stack(
             [
-                np.log10(R_mpc).flatten(),
-                # convert Rvir (Nz, NM, 1) -> (Nz*NM*NR)
-                np.broadcast_to(np.log10(R_vir), R_mpc.shape).flatten(),
-                np.full(R_mpc.size, c),
-                np.full(R_mpc.size, sigma_off),
+                np.broadcast_to(np.log10(R_mpc), out_shape).flatten(),
+                np.broadcast_to(np.log10(R_vir), out_shape).flatten(),
+                np.full(n_points, c),
+                np.full(n_points, sigma_off),
             ]
         )  # (Nz*NM*NR, 4)
 
         # Run emulator (Nz*NM*NR), undo log-scaling and multiply by rho_s
-        profile = np.exp(emu.forward(inputs)).reshape(R_mpc.shape) * self._rho_s(
+        profile = np.exp(emu.forward(inputs)).reshape(out_shape) * self._rho_s(
             densityThreshold, c
         )  # Msun h² / Mpc³ · Mpc
 
@@ -229,6 +223,7 @@ class EmulatorMiscenteredHaloProfile(HaloProfileBase):
         M: np.ndarray,
         c: float,
         sigma_off: float,
+        halo_bias: np.ndarray | None = None,
         radius_units: str = "Mpc/h",
     ) -> np.ndarray:
         r"""
@@ -248,6 +243,10 @@ class EmulatorMiscenteredHaloProfile(HaloProfileBase):
             Scatter of the Rayleigh miscentering PDF (Mpc/h),
             see Eq. 8 of `Johnston et al. 2007
             <https://arxiv.org/pdf/0709.1159.pdf>`_.
+            It is also used for the miscentered 2-halo term.
+        halo_bias : np.ndarray, optional
+            Halo bias used for the 2h term, with shape ``(Nz, NM)``. Required
+            if ``two_halo`` is not ``"None"``.
         radius_units : str, optional
             Unit for the input radii.  Accepted values are
             ``"Mpc/h"``, ``"radians"``, ``"degrees"``, ``"arcmin"``,
@@ -267,6 +266,23 @@ class EmulatorMiscenteredHaloProfile(HaloProfileBase):
             c=c,
             sigma_off=sigma_off,
         )
+        if self.two_halo != "None":
+            # miscentered 2-halo term, with the same miscentering distribution
+
+            def func_2h(R, z, radius_units):
+                return self.surface_mass_density_2h_off_semiapprox(
+                    R, z, sigma_off, radius_units=radius_units
+                )
+
+            Sigma_off = self._include_2h_term(
+                self.two_halo,
+                Sigma_off,
+                func_2h=func_2h,
+                R=R,
+                z=z,
+                halo_bias=halo_bias,
+                radius_units=radius_units,
+            )
 
         self.check_profile_shape(R, z, M, Sigma_off)
 
@@ -279,6 +295,7 @@ class EmulatorMiscenteredHaloProfile(HaloProfileBase):
         M: np.ndarray,
         c: float,
         sigma_off: float,
+        halo_bias: np.ndarray | None = None,
         radius_units: str = "Mpc/h",
     ) -> np.ndarray:
         r"""
@@ -299,6 +316,10 @@ class EmulatorMiscenteredHaloProfile(HaloProfileBase):
             Scatter of the Rayleigh miscentering PDF (Mpc/h),
             see Eq. 8 of `Johnston et al. 2007
             <https://arxiv.org/pdf/0709.1159.pdf>`_.
+            It is also used for the miscentered 2-halo term.
+        halo_bias : np.ndarray, optional
+            Halo bias used for the 2h term, with shape ``(Nz, NM)``. Required
+            if ``two_halo`` is not ``"None"``.
         radius_units : str, optional
             Unit for the input radii.  Accepted values are
             ``"Mpc/h"``, ``"radians"``, ``"degrees"``, ``"arcmin"``,
@@ -318,7 +339,171 @@ class EmulatorMiscenteredHaloProfile(HaloProfileBase):
             c=c,
             sigma_off=sigma_off,
         )
+        if self.two_halo != "None":
+            # miscentered 2-halo term, with the same miscentering distribution
+
+            def func_2h(R, z, radius_units):
+                return self.excess_surface_mass_density_2h_off_semiapprox(
+                    R, z, sigma_off, radius_units=radius_units
+                )
+
+            DeltaSigma_off = self._include_2h_term(
+                self.two_halo,
+                DeltaSigma_off,
+                func_2h=func_2h,
+                R=R,
+                z=z,
+                halo_bias=halo_bias,
+                radius_units=radius_units,
+            )
 
         self.check_profile_shape(R, z, M, DeltaSigma_off)
 
         return DeltaSigma_off
+
+    def _miscentered_2h_semiapprox(
+        self, func_2h, R, z, sigma_off, radius_units="Mpc/h"
+    ):
+        r"""
+        Miscentered 2-halo term in the semi-approximated form.
+
+        For a fixed miscentering offset :math:`R_{\rm off}`, the azimuthal
+        average of the 2-halo profile around the offset centre is approximated as
+        :math:`f(\max(R, R_{\rm off}))`, with :math:`f` the centered 2-halo
+        profile. The result is then averaged over the Rayleigh miscentering
+        distribution of scale `sigma_off`, integrating in :math:`\ln R_{\rm off}`
+        between its 0.01% and 99.99% quantiles.
+
+        Parameters
+        ----------
+        func_2h : function
+            Function that computes the centered 2h term. It must take
+            (R, z, radius_units) inputs, and output shape (z.size, R.size)
+        R: np.ndarray
+            Radial points (units : Mpc / h)
+        z: np.ndarray
+            Redshift.
+        sigma_off: float
+            Scale of the Rayleigh miscentering distribution (units : Mpc / h).
+        radius_units: str
+            Unit for the input radius. Accepted values are:
+            "Mpc/h", "radians", "degrees", "arcmin", "arcsec".
+
+        Returns
+        -------
+        profile: np.ndarray
+            Miscentered 2-halo profile (units : h * Msun / pc**2).
+            Shape: (z.size, R.size).
+        """
+        z = np.atleast_1d(z)
+
+        # radius in Mpc/h with shape (z.size, R.size)
+        if radius_units.lower() != "mpc/h":
+            D_A = (
+                self.halo_model_properties.angular_diameter_distance(z)
+                * self.background.h
+            )  # Mpc / h
+            R_mpc = convert_distance(R, radius_units, "Mpc/h", D_A[:, np.newaxis])
+        else:
+            R_mpc = np.broadcast_to(np.atleast_1d(R), (z.size, np.size(R)))
+
+        # miscentering offset grid, log-spaced
+        ln_roff = np.linspace(
+            np.log(rayleigh.ppf(1.0e-4, scale=sigma_off)),
+            np.log(rayleigh.ppf(1.0 - 1.0e-4, scale=sigma_off)),
+            self.roff_grid_size,
+        )
+        roff = np.exp(ln_roff)
+
+        # evaluate the centered 2h term at R and at R_off with a single call
+        R_eval = np.concatenate(
+            [R_mpc, np.broadcast_to(roff, (z.size, roff.size))], axis=1
+        )
+        profile_eval = func_2h(R_eval, z, "Mpc/h")
+        profile_R = profile_eval[:, : R_mpc.shape[1]]
+        profile_roff = profile_eval[:, R_mpc.shape[1] :]
+
+        # profile around each offset centre, shape (z.size, roff.size, R.size)
+        profile_off = np.where(
+            R_mpc[:, np.newaxis, :] > roff[np.newaxis, :, np.newaxis],
+            profile_R[:, np.newaxis, :],
+            profile_roff[:, :, np.newaxis],
+        )
+
+        # average over the Rayleigh distribution, dR_off = R_off dlnR_off
+        weights = rayleigh.pdf(roff, scale=sigma_off) * roff
+        return np.trapezoid(
+            profile_off * weights[np.newaxis, :, np.newaxis], x=ln_roff, axis=1
+        )
+
+    def surface_mass_density_2h_off_semiapprox(
+        self, R, z, sigma_off, radius_units="Mpc/h"
+    ):
+        r"""
+        Miscentered surface 2-halo matter density profile.
+
+        Computes the cosmological unbiased surface 2-halo density profile at
+        radius R, averaged over a Rayleigh miscentering distribution in the
+        semi-approximated form (see `_miscentered_2h_semiapprox`).
+
+        Parameters
+        ----------
+        R: np.ndarray
+            Radial points (units : Mpc / h)
+        z: np.ndarray
+            Redshift.
+        sigma_off: float
+            Scale of the Rayleigh miscentering distribution (units : Mpc / h).
+        radius_units: str
+            Unit for the input radius. Accepted values are:
+            "Mpc/h", "radians", "degrees", "arcmin", "arcsec".
+
+        Returns
+        -------
+        Sigma: np.ndarray
+            Miscentered 2-halo surface mass density profile
+            (units : h * Msun / pc**2). Shape: (z.size, R.size).
+        """
+        return self._miscentered_2h_semiapprox(
+            self.halo_model_properties.surface_mass_density_2h,
+            R,
+            z,
+            sigma_off,
+            radius_units=radius_units,
+        )
+
+    def excess_surface_mass_density_2h_off_semiapprox(
+        self, R, z, sigma_off, radius_units="Mpc/h"
+    ):
+        r"""
+        Miscentered excess surface 2-halo matter density profile.
+
+        Computes the cosmological unbiased excess surface 2-halo density
+        profile at radius R, averaged over a Rayleigh miscentering distribution
+        in the semi-approximated form (see `_miscentered_2h_semiapprox`).
+
+        Parameters
+        ----------
+        R: np.ndarray
+            Radial points (units : Mpc / h)
+        z: np.ndarray
+            Redshift.
+        sigma_off: float
+            Scale of the Rayleigh miscentering distribution (units : Mpc / h).
+        radius_units: str
+            Unit for the input radius. Accepted values are:
+            "Mpc/h", "radians", "degrees", "arcmin", "arcsec".
+
+        Returns
+        -------
+        DeltaSigma: np.ndarray
+            Miscentered 2-halo excess surface mass density profile
+            (units : h * Msun / pc**2). Shape: (z.size, R.size).
+        """
+        return self._miscentered_2h_semiapprox(
+            self.halo_model_properties.excess_surface_mass_density_2h,
+            R,
+            z,
+            sigma_off,
+            radius_units=radius_units,
+        )
