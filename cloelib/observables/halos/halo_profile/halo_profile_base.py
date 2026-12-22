@@ -77,7 +77,7 @@ class HaloProfileBase:
             sources in the tomographic bins >= t,
             shape (Number of tomographic source redshift bins,).
         z_min_tomo_bin : np.ndarray
-            Lower edge of each tomographic bin t, in increasing order,
+            Lower edge of each tomographic bin t, in strictly increasing order,
             shape (Number of tomographic source redshift bins,), used to select
             the first tomographic bin of the source sample (see `get_tomo_bin_index`).
         zs_max : float, optional
@@ -108,6 +108,12 @@ class HaloProfileBase:
             raise ValueError(
                 "mean_nz, sigma_nz, alpha_nz and z_min_tomo_bin must have the same "
                 f"size (number of tomographic bins), got {sizes}."
+            )
+        # required by the bin selection in `get_tomo_bin_index`
+        if not np.all(np.diff(nz_pars[-1]) > 0.0):
+            raise ValueError(
+                "z_min_tomo_bin must be in strictly increasing order, got "
+                f"{nz_pars[-1]}."
             )
         # the source redshifts reach zs_max - 1e-5 (see `sigma_crit_inv_eff`):
         # the interpolated distances must be tabulated up to there
@@ -203,10 +209,13 @@ class HaloProfileBase:
             tomographic bin satisfies the condition.
         """
         self._check_source_redshift_distribution()
-        mask = self.z_min_tomo_bin > z_obs + self.Delta_z
-        if not np.any(mask):
+        # number of lower edges <= z_obs + Delta_z, i.e. index of the first one above
+        ind_tomo_bin = np.searchsorted(
+            self.z_min_tomo_bin, z_obs + self.Delta_z, side="right"
+        )
+        if ind_tomo_bin == self.z_min_tomo_bin.size:
             return None
-        return int(np.argmax(mask))
+        return int(ind_tomo_bin)
 
     def n_zs_norM(self, ind_tomo_bin):
         r"""

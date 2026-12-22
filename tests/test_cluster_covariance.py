@@ -16,7 +16,7 @@ from cloelib.observables.halos.halo_mass_observable import (
 )
 from cloelib.observables.halos.halo_model_properties import HaloModelProperties
 from cloelib.observables.halos.halo_profile import NFWHaloProfile
-from cloelib.observables.halos.selection_function import GaussianSelectionFunction
+from cloelib.observables.halos.selection_function import DESy1SelectionFunction
 from cloelib.summary_statistics.clusters import (
     ClusterCounts,
     ClusterStatisticsModeling,
@@ -82,7 +82,7 @@ def test_count_covariance():
         k=np.geomspace(k_min / 2, k_max * 2, k_div),
     )
     halo_abundance = CastroHaloAbundance(halo_model_properties)
-    selection_function = GaussianSelectionFunction(
+    selection_function = DESy1SelectionFunction(
         halo_mass_observable=LognormalPowerLawHaloMassObservable(
             A_l=52.0,
             B_l=0.9,
@@ -221,7 +221,7 @@ def test_gt_covariance():
     halo_model_properties = HaloModelProperties(
         perturbations, z=np.linspace(0.01, 2.0, 100), k=np.geomspace(1e-4, 10.0, 500)
     )
-    selection_function = GaussianSelectionFunction(
+    selection_function = DESy1SelectionFunction(
         halo_mass_observable=LognormalPowerLawHaloMassObservable(
             A_l=52.0, B_l=0.9, C_l=0.5, sig_A_l=0.2, sig_B_l=-0.05, sig_C_l=0.001
         ),
